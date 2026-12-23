@@ -150,6 +150,34 @@ resource "tls_locally_signed_cert" "redis_server" {
   ]
 }
 
+resource "tls_private_key" "postgres_server" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "postgres_server" {
+  private_key_pem = tls_private_key.postgres_server.private_key_pem
+  dns_names       = ["opspilot-postgres", "localhost"]
+
+  subject {
+    common_name  = "opspilot-postgres"
+    organization = "OpsPilot"
+  }
+}
+
+resource "tls_locally_signed_cert" "postgres_server" {
+  cert_request_pem      = tls_cert_request.postgres_server.cert_request_pem
+  ca_private_key_pem    = tls_private_key.kafka_ca.private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.kafka_ca.cert_pem
+  validity_period_hours = 43800 # 5 yıl
+
+  allowed_uses = [
+    "key_encipherment",
+    "digital_signature",
+    "server_auth",
+  ]
+}
+
 resource "azurerm_resource_group" "rg" {
   name     = "rg-opspilot-dev"
   location = "Italy North"
@@ -177,6 +205,10 @@ resource "azurerm_subnet" "snet_db" {
       name    = "Microsoft.DBforPostgreSQL/flexibleServers"
       actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
     }
+  }
+
+  lifecycle {
+    ignore_changes = [service_endpoints]
   }
 }
 
@@ -231,41 +263,20 @@ variable "otlp_endpoint" {
 }
 
 locals {
-  # Özel karakter içeren şifreler URL-encode edilir; Azure Flexible Server TLS zorunlu kılınır
-  database_url        = "postgresql+asyncpg://opsadmin:${urlencode(var.db_password)}@${azurerm_postgresql_flexible_server.postgres.fqdn}:5432/postgres?ssl=require"
+  # Özel karakter içeren şifreler URL-encode edilir; VNet-içi Postgres 16 + pgvector TLS 1.2+ zorunlu
+  database_url        = "postgresql+asyncpg://opsadmin:${urlencode(var.db_password)}@opspilot-postgres:5432/opspilot_db?ssl=require"
   kafka_broker        = "opspilot-redpanda:9092"
   kafka_sasl_username = "opspilot"
   redis_url           = "rediss://:${random_password.redis_password.result}@opspilot-redis:6379"
 }
 
 # ==========================================
-# 3. VERİTABANI (PostgreSQL 16 Flexible Server — Private VNet Only)
+# 3. VERİTABANI NOTU
+# Azure for Students / Italy North bölgesinde Managed Postgres Flexible Server
+# Burstable SKU'ları SkuNotAvailable verdiği için PostgreSQL 16 + pgvector
+# VNet-içi TLS 1.2/1.3 zorunlu opspilot-postgres Container App olarak 5.0 bölümünde çalışır.
+# (Kredi/bölge değişiminde başka bölgeye taşınarak Managed PaaS'a geçilebilir.)
 # ==========================================
-resource "azurerm_postgresql_flexible_server" "postgres" {
-  name                          = "psql-opspilot-${random_string.suffix.result}"
-  resource_group_name           = azurerm_resource_group.rg.name
-  location                      = azurerm_resource_group.rg.location
-  version                       = "16"
-  public_network_access_enabled = false
-  delegated_subnet_id           = azurerm_subnet.snet_db.id
-  private_dns_zone_id           = azurerm_private_dns_zone.dns_db.id
-  administrator_login           = "opsadmin"
-  administrator_password        = var.db_password
-  zone                          = "1"
-  storage_mb                    = 32768
-  sku_name                      = "B_Standard_B1ms"
-
-  depends_on = [azurerm_private_dns_zone_virtual_network_link.dns_vnet_link]
-  lifecycle {
-    ignore_changes = [zone]
-  }
-}
-
-resource "azurerm_postgresql_flexible_server_configuration" "pg_ext" {
-  name      = "azure.extensions"
-  server_id = azurerm_postgresql_flexible_server.postgres.id
-  value     = "vector"
-}
 
 # ==========================================
 # 4. CONTAINER REGISTRY & IAM (Managed Identity)
@@ -315,6 +326,12 @@ resource "azurerm_storage_share" "redpanda_share" {
   quota                = 2
 }
 
+resource "azurerm_storage_share" "pg_backup_share" {
+  name                 = "pgbackup"
+  storage_account_name = azurerm_storage_account.app_storage.name
+  quota                = 5
+}
+
 # ==========================================
 # 5. SUNUCUSUZ ORTAM (Azure Container Apps Environment)
 # ==========================================
@@ -332,6 +349,10 @@ resource "azurerm_container_app_environment" "env" {
   resource_group_name        = azurerm_resource_group.rg.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.law.id
   infrastructure_subnet_id   = azurerm_subnet.snet_app.id
+
+  lifecycle {
+    ignore_changes = [infrastructure_resource_group_name]
+  }
 }
 
 resource "azurerm_container_app_environment_storage" "n8n_mount" {
@@ -352,9 +373,160 @@ resource "azurerm_container_app_environment_storage" "redpanda_mount" {
   access_mode                  = "ReadWrite"
 }
 
+resource "azurerm_container_app_environment_storage" "pg_backup_mount" {
+  name                         = "pgbackupstorage"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  account_name                 = azurerm_storage_account.app_storage.name
+  share_name                   = azurerm_storage_share.pg_backup_share.name
+  access_key                   = azurerm_storage_account.app_storage.primary_access_key
+  access_mode                  = "ReadWrite"
+}
+
 # ==========================================
-# 5.0. DAHİLİ SERVİSLER: REDIS & REDPANDA (Sadece VNet İçi)
+# 5.0. DAHİLİ SERVİSLER: POSTGRES 16+PGVECTOR, REDIS & REDPANDA (Sadece VNet İçi, TLS 1.2+)
 # ==========================================
+resource "azurerm_container_app" "postgres" {
+  name                         = "opspilot-postgres"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.aca_identity.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.aca_identity.id
+  }
+
+  secret {
+    name  = "postgres-password"
+    value = var.db_password
+  }
+
+  secret {
+    name  = "postgres-server-cert"
+    value = tls_locally_signed_cert.postgres_server.cert_pem
+  }
+
+  secret {
+    name  = "postgres-server-key"
+    value = tls_private_key.postgres_server.private_key_pem
+  }
+
+  template {
+    container {
+      name   = "postgres"
+      image  = "${azurerm_container_registry.acr.login_server}/mirror/pgvector:pg16"
+      cpu    = 0.5
+      memory = "1Gi"
+
+      # SIFIR PLAINTEXT: ssl=on, TLSv1.2+, pg_hba.conf hostssl+scram-sha-256 (hostnossl reddedilir).
+      # PGDATA yerel POSIX diskte çalışır (SMB izin/hardlink çakışmasız); /mnt/pgbackup Azure Files'a
+      # 5 dk'da bir pg_dump alır ve yeniden başlatmada mevcut dump'ı otomatik geri yükler.
+      command = [
+        "sh", "-c",
+        <<-EOT
+        set -e
+        mkdir -p /tmp/pgcerts /docker-entrypoint-initdb.d
+        printf '%s\n' "$POSTGRES_SERVER_CERT" > /tmp/pgcerts/server.crt
+        printf '%s\n' "$POSTGRES_SERVER_KEY" > /tmp/pgcerts/server.key
+        chown -R postgres:postgres /tmp/pgcerts
+        chmod 600 /tmp/pgcerts/server.key
+
+        cat <<'SQL' > /docker-entrypoint-initdb.d/01-init-vector.sql
+        CREATE EXTENSION IF NOT EXISTS vector;
+        SQL
+
+        cat <<'SH' > /docker-entrypoint-initdb.d/02-enforce-tls-and-restore.sh
+        #!/bin/sh
+        set -e
+        cat <<'HBA' > "$PGDATA/pg_hba.conf"
+        local   all all                 trust
+        hostssl all all 0.0.0.0/0       scram-sha-256
+        hostssl all all ::/0            scram-sha-256
+        hostnossl all all 0.0.0.0/0     reject
+        hostnossl all all ::/0          reject
+        HBA
+        if [ -f /mnt/pgbackup/latest.dump ]; then
+          pg_restore --no-owner --clean --if-exists -U "$POSTGRES_USER" -d "$POSTGRES_DB" /mnt/pgbackup/latest.dump || true
+        fi
+        SH
+        chmod +x /docker-entrypoint-initdb.d/02-enforce-tls-and-restore.sh
+
+        (
+          while true; do
+            sleep 300
+            if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+              pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /mnt/pgbackup/latest.dump.tmp 2>/dev/null && mv /mnt/pgbackup/latest.dump.tmp /mnt/pgbackup/latest.dump || true
+            fi
+          done
+        ) &
+
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file=/tmp/pgcerts/server.crt \
+          -c ssl_key_file=/tmp/pgcerts/server.key \
+          -c ssl_min_protocol_version=TLSv1.2 \
+          -c password_encryption=scram-sha-256
+        EOT
+      ]
+
+      env {
+        name  = "POSTGRES_USER"
+        value = "opsadmin"
+      }
+      env {
+        name  = "POSTGRES_DB"
+        value = "opspilot_db"
+      }
+      env {
+        name        = "POSTGRES_PASSWORD"
+        secret_name = "postgres-password"
+      }
+      env {
+        name        = "POSTGRES_SERVER_CERT"
+        secret_name = "postgres-server-cert"
+      }
+      env {
+        name        = "POSTGRES_SERVER_KEY"
+        secret_name = "postgres-server-key"
+      }
+
+      volume_mounts {
+        name = "pg-backup-volume"
+        path = "/mnt/pgbackup"
+      }
+    }
+
+    volume {
+      name         = "pg-backup-volume"
+      storage_type = "AzureFile"
+      storage_name = azurerm_container_app_environment_storage.pg_backup_mount.name
+    }
+
+    min_replicas = 1
+    max_replicas = 1
+  }
+
+  ingress {
+    external_enabled = false # Sadece VNet içi (TCP tüneli Postgres TLS 1.2/1.3 taşır)
+    exposed_port     = 5432
+    target_port      = 5432
+    transport        = "tcp"
+    traffic_weight {
+      percentage      = 100
+      latest_revision = true
+    }
+  }
+
+  depends_on = [
+    azurerm_container_app_environment_storage.pg_backup_mount,
+    azurerm_role_assignment.acr_pull,
+  ]
+}
 resource "azurerm_container_app" "redis" {
   name                         = "opspilot-redis"
   container_app_environment_id = azurerm_container_app_environment.env.id
@@ -379,7 +551,7 @@ resource "azurerm_container_app" "redis" {
   template {
     container {
       name   = "redis"
-      image  = "redis:7-alpine"
+      image  = "public.ecr.aws/docker/library/redis:7-alpine"
       cpu    = 0.25
       memory = "0.5Gi"
       # SIFIR PLAINTEXT: plaintext port kapalı (--port 0), yalnızca TLS 1.2/1.3 (--tls-port 6379) + --requirepass
@@ -424,10 +596,10 @@ resource "azurerm_container_app" "redis" {
   }
 
   ingress {
-    allow_insecure_connections = true # ACA TCP passthrough zorunluluğu; tünel içi trafik Redis TLS 1.2/1.3 ile uçtan uca şifreli
-    external_enabled           = false # Sadece VNet içi
-    target_port                = 6379
-    transport                  = "tcp"
+    external_enabled = false # Sadece VNet içi (TCP tüneli Redis TLS 1.2/1.3 taşır)
+    exposed_port     = 6379
+    target_port      = 6379
+    transport        = "tcp"
     traffic_weight {
       percentage      = 100
       latest_revision = true
@@ -440,6 +612,16 @@ resource "azurerm_container_app" "redpanda" {
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = azurerm_resource_group.rg.name
   revision_mode                = "Single"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.aca_identity.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.aca_identity.id
+  }
 
   secret {
     name  = "kafka-server-cert"
@@ -459,7 +641,7 @@ resource "azurerm_container_app" "redpanda" {
   template {
     container {
       name   = "redpanda"
-      image  = "redpandadata/redpanda:v24.2.10"
+      image  = "${azurerm_container_registry.acr.login_server}/mirror/redpanda:v24.2.10"
       cpu    = 0.5
       memory = "1Gi"
 
@@ -548,17 +730,20 @@ resource "azurerm_container_app" "redpanda" {
   }
 
   ingress {
-    allow_insecure_connections = true # ACA TCP passthrough zorunluluğu; tünel içi trafik Redpanda TLS 1.2+ ile uçtan uca şifreli
-    external_enabled           = false # DIŞ DÜNYAYA KAPALI!
-    target_port                = 9092
-    transport                  = "tcp"
+    external_enabled = false # DIŞ DÜNYAYA KAPALI! (TCP tüneli Redpanda TLS 1.2+ + SASL taşır)
+    exposed_port     = 9092
+    target_port      = 9092
+    transport        = "tcp"
     traffic_weight {
       percentage      = 100
       latest_revision = true
     }
   }
 
-  depends_on = [azurerm_container_app_environment_storage.redpanda_mount]
+  depends_on = [
+    azurerm_container_app_environment_storage.redpanda_mount,
+    azurerm_role_assignment.acr_pull,
+  ]
 }
 
 # ==========================================
@@ -578,7 +763,7 @@ resource "azurerm_container_app" "n8n" {
   template {
     container {
       name   = "n8n"
-      image  = "docker.n8n.io/n8nio/n8n:1.72.1"
+      image  = "ghcr.io/n8n-io/n8n:1.72.1"
       cpu    = 0.5
       memory = "1Gi"
 
@@ -1207,6 +1392,16 @@ resource "azurerm_container_app_job" "kafka_init" {
     replica_completion_count = 1
   }
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.aca_identity.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.aca_identity.id
+  }
+
   secret {
     name  = "kafka-ca-cert"
     value = tls_self_signed_cert.kafka_ca.cert_pem
@@ -1220,7 +1415,7 @@ resource "azurerm_container_app_job" "kafka_init" {
   template {
     container {
       name   = "kafka-init"
-      image  = "redpandadata/redpanda:v24.2.10"
+      image  = "${azurerm_container_registry.acr.login_server}/mirror/redpanda:v24.2.10"
       cpu    = 0.25
       memory = "0.5Gi"
       command = [
@@ -1311,7 +1506,7 @@ resource "azurerm_container_app_job" "migrate" {
 
   depends_on = [
     azurerm_role_assignment.acr_pull,
-    azurerm_postgresql_flexible_server_configuration.pg_ext,
+    azurerm_container_app.postgres,
   ]
 }
 
@@ -1335,5 +1530,5 @@ output "n8n_internal_fqdn" {
 }
 
 output "postgres_fqdn" {
-  value = azurerm_postgresql_flexible_server.postgres.fqdn
+  value = "opspilot-postgres"
 }

@@ -35,8 +35,8 @@ def get_url():
     return url
 
 
-# URL'i alembic config'ine bas
-config.set_main_option("sqlalchemy.url", get_url())
+# URL'i alembic config'ine bas (URL-encoded '%' karakterleri configparser için kaçırılır)
+config.set_main_option("sqlalchemy.url", get_url().replace("%", "%%"))
 
 
 def do_run_migrations(connection: Connection) -> None:
