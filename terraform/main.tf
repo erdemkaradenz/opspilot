@@ -65,13 +65,18 @@ resource "random_password" "kafka_message_secret" {
   special = false
 }
 
-resource "random_password" "kafka_sasl_password" {
+resource "random_password" "n8n_db_password" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "n8n_encryption_key" {
   length  = 32
   special = false
 }
 
 # ==========================================
-# 1.1. DAHİLİ KAFKA PKI (Private CA + Broker TLS Sertifikası — Sıfır PLAINTEXT)
+# 1.1. DAHİLİ PKI (Private CA + Redis/Postgres TLS Sertifikaları — Sıfır PLAINTEXT)
 # ==========================================
 resource "tls_private_key" "kafka_ca" {
   algorithm   = "ECDSA"
@@ -84,41 +89,13 @@ resource "tls_self_signed_cert" "kafka_ca" {
   validity_period_hours = 87600 # 10 yıl
 
   subject {
-    common_name  = "OpsPilot Internal Kafka CA"
+    common_name  = "OpsPilot Internal PKI CA"
     organization = "OpsPilot"
   }
 
   allowed_uses = [
     "cert_signing",
     "crl_signing",
-  ]
-}
-
-resource "tls_private_key" "kafka_server" {
-  algorithm   = "ECDSA"
-  ecdsa_curve = "P256"
-}
-
-resource "tls_cert_request" "kafka_server" {
-  private_key_pem = tls_private_key.kafka_server.private_key_pem
-  dns_names       = ["opspilot-redpanda", "localhost"]
-
-  subject {
-    common_name  = "opspilot-redpanda"
-    organization = "OpsPilot"
-  }
-}
-
-resource "tls_locally_signed_cert" "kafka_server" {
-  cert_request_pem      = tls_cert_request.kafka_server.cert_request_pem
-  ca_private_key_pem    = tls_private_key.kafka_ca.private_key_pem
-  ca_cert_pem           = tls_self_signed_cert.kafka_ca.cert_pem
-  validity_period_hours = 43800 # 5 yıl
-
-  allowed_uses = [
-    "key_encipherment",
-    "digital_signature",
-    "server_auth",
   ]
 }
 
@@ -265,17 +242,69 @@ variable "otlp_endpoint" {
 locals {
   # Özel karakter içeren şifreler URL-encode edilir; VNet-içi Postgres 16 + pgvector TLS 1.2+ zorunlu
   database_url        = "postgresql+asyncpg://opsadmin:${urlencode(var.db_password)}@opspilot-postgres:5432/opspilot_db?ssl=require"
-  kafka_broker        = "opspilot-redpanda:9092"
-  kafka_sasl_username = "opspilot"
+  kafka_broker        = "${azurerm_eventhub_namespace.kafka.name}.servicebus.windows.net:9093"
+  kafka_sasl_username = "$ConnectionString"
   redis_url           = "rediss://:${random_password.redis_password.result}@opspilot-redis:6379"
 }
 
 # ==========================================
-# 3. VERİTABANI NOTU
+# 3. YÖNETİLEN KAFKA OMURGASI: AZURE EVENT HUBS (Standard, Kafka Protokolü, TLS 1.2+)
+# Ephemeral konteyner yerine kalıcı, çoklu-AZ yönetilen mesaj kuyruğu (~$22/ay).
+# ==========================================
+resource "azurerm_eventhub_namespace" "kafka" {
+  name                 = "ehns-opspilot-${random_string.suffix.result}"
+  location             = azurerm_resource_group.rg.location
+  resource_group_name  = azurerm_resource_group.rg.name
+  sku                  = "Standard"
+  capacity             = 1
+  minimum_tls_version  = "1.2"
+  auto_inflate_enabled = false
+}
+
+resource "azurerm_eventhub" "topics" {
+  for_each = toset([
+    "telemetry_events",
+    "ai_analysis_tasks",
+    "ai_analysis_completed",
+    "telemetry_dlq",
+    "ai_analysis_dlq",
+    "notification_dlq",
+  ])
+
+  name                = each.value
+  namespace_name      = azurerm_eventhub_namespace.kafka.name
+  resource_group_name = azurerm_resource_group.rg.name
+  partition_count     = 3
+  message_retention   = 1
+}
+
+resource "azurerm_eventhub_consumer_group" "incident_engine" {
+  name                = "incident-engine-group"
+  namespace_name      = azurerm_eventhub_namespace.kafka.name
+  eventhub_name       = azurerm_eventhub.topics["telemetry_events"].name
+  resource_group_name = azurerm_resource_group.rg.name
+}
+
+resource "azurerm_eventhub_consumer_group" "ai_engine" {
+  name                = "ai-engine-group"
+  namespace_name      = azurerm_eventhub_namespace.kafka.name
+  eventhub_name       = azurerm_eventhub.topics["ai_analysis_tasks"].name
+  resource_group_name = azurerm_resource_group.rg.name
+}
+
+resource "azurerm_eventhub_consumer_group" "notification_adapter" {
+  name                = "notification-adapter-group"
+  namespace_name      = azurerm_eventhub_namespace.kafka.name
+  eventhub_name       = azurerm_eventhub.topics["ai_analysis_completed"].name
+  resource_group_name = azurerm_resource_group.rg.name
+}
+
+# ==========================================
+# 3.1. VERİTABANI NOTU
 # Azure for Students / Italy North bölgesinde Managed Postgres Flexible Server
 # Burstable SKU'ları SkuNotAvailable verdiği için PostgreSQL 16 + pgvector
 # VNet-içi TLS 1.2/1.3 zorunlu opspilot-postgres Container App olarak 5.0 bölümünde çalışır.
-# (Kredi/bölge değişiminde başka bölgeye taşınarak Managed PaaS'a geçilebilir.)
+# (60 sn + SIGTERM anlık pg_dump yedekli; başka bölgeye geçilirse Managed PaaS'a taşınabilir.)
 # ==========================================
 
 # ==========================================
@@ -314,18 +343,6 @@ resource "azurerm_storage_account" "app_storage" {
   allow_nested_items_to_be_public = false
 }
 
-resource "azurerm_storage_share" "n8n_share" {
-  name                 = "n8ndata"
-  storage_account_name = azurerm_storage_account.app_storage.name
-  quota                = 1
-}
-
-resource "azurerm_storage_share" "redpanda_share" {
-  name                 = "redpandadata"
-  storage_account_name = azurerm_storage_account.app_storage.name
-  quota                = 2
-}
-
 resource "azurerm_storage_share" "pg_backup_share" {
   name                 = "pgbackup"
   storage_account_name = azurerm_storage_account.app_storage.name
@@ -355,24 +372,6 @@ resource "azurerm_container_app_environment" "env" {
   }
 }
 
-resource "azurerm_container_app_environment_storage" "n8n_mount" {
-  name                         = "n8nstorage"
-  container_app_environment_id = azurerm_container_app_environment.env.id
-  account_name                 = azurerm_storage_account.app_storage.name
-  share_name                   = azurerm_storage_share.n8n_share.name
-  access_key                   = azurerm_storage_account.app_storage.primary_access_key
-  access_mode                  = "ReadWrite"
-}
-
-resource "azurerm_container_app_environment_storage" "redpanda_mount" {
-  name                         = "redpandastorage"
-  container_app_environment_id = azurerm_container_app_environment.env.id
-  account_name                 = azurerm_storage_account.app_storage.name
-  share_name                   = azurerm_storage_share.redpanda_share.name
-  access_key                   = azurerm_storage_account.app_storage.primary_access_key
-  access_mode                  = "ReadWrite"
-}
-
 resource "azurerm_container_app_environment_storage" "pg_backup_mount" {
   name                         = "pgbackupstorage"
   container_app_environment_id = azurerm_container_app_environment.env.id
@@ -383,7 +382,7 @@ resource "azurerm_container_app_environment_storage" "pg_backup_mount" {
 }
 
 # ==========================================
-# 5.0. DAHİLİ SERVİSLER: POSTGRES 16+PGVECTOR, REDIS & REDPANDA (Sadece VNet İçi, TLS 1.2+)
+# 5.0. DAHİLİ SERVİSLER: POSTGRES 16+PGVECTOR & REDIS (Sadece VNet İçi, TLS 1.2+)
 # ==========================================
 resource "azurerm_container_app" "postgres" {
   name                         = "opspilot-postgres"
@@ -407,6 +406,11 @@ resource "azurerm_container_app" "postgres" {
   }
 
   secret {
+    name  = "n8n-db-password"
+    value = random_password.n8n_db_password.result
+  }
+
+  secret {
     name  = "postgres-server-cert"
     value = tls_locally_signed_cert.postgres_server.cert_pem
   }
@@ -424,8 +428,8 @@ resource "azurerm_container_app" "postgres" {
       memory = "1Gi"
 
       # SIFIR PLAINTEXT: ssl=on, TLSv1.2+, pg_hba.conf hostssl+scram-sha-256 (hostnossl reddedilir).
-      # PGDATA yerel POSIX diskte çalışır (SMB izin/hardlink çakışmasız); /mnt/pgbackup Azure Files'a
-      # 5 dk'da bir pg_dump alır ve yeniden başlatmada mevcut dump'ı otomatik geri yükler.
+      # n8n için en az yetkili izole veritabanı (n8n_db / n8n_user — opspilot_db erişimi kapalı).
+      # Dayanıklılık: 60 sn'de bir atomik pg_dump + SIGTERM/SIGINT kapanışında anlık son dump (RPO ~0s).
       command = [
         "sh", "-c",
         <<-EOT
@@ -438,6 +442,8 @@ resource "azurerm_container_app" "postgres" {
 
         cat <<'SQL' > /docker-entrypoint-initdb.d/01-init-vector.sql
         CREATE EXTENSION IF NOT EXISTS vector;
+        REVOKE ALL ON DATABASE opspilot_db FROM PUBLIC;
+        GRANT ALL PRIVILEGES ON DATABASE opspilot_db TO opsadmin;
         SQL
 
         cat <<'SH' > /docker-entrypoint-initdb.d/02-enforce-tls-and-restore.sh
@@ -456,21 +462,50 @@ resource "azurerm_container_app" "postgres" {
         SH
         chmod +x /docker-entrypoint-initdb.d/02-enforce-tls-and-restore.sh
 
-        (
-          while true; do
-            sleep 300
-            if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
-              pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /mnt/pgbackup/latest.dump.tmp 2>/dev/null && mv /mnt/pgbackup/latest.dump.tmp /mnt/pgbackup/latest.dump || true
+        backup_all() {
+          if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+            pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /mnt/pgbackup/latest.dump.tmp 2>/dev/null && mv /mnt/pgbackup/latest.dump.tmp /mnt/pgbackup/latest.dump || true
+            if psql -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='n8n_db'" | grep -q 1; then
+              pg_dump -U "$POSTGRES_USER" -d n8n_db -Fc -f /mnt/pgbackup/n8n.dump.tmp 2>/dev/null && mv /mnt/pgbackup/n8n.dump.tmp /mnt/pgbackup/n8n.dump || true
             fi
-          done
-        ) &
+          fi
+        }
 
-        exec docker-entrypoint.sh postgres \
+        docker-entrypoint.sh postgres \
           -c ssl=on \
           -c ssl_cert_file=/tmp/pgcerts/server.crt \
           -c ssl_key_file=/tmp/pgcerts/server.key \
           -c ssl_min_protocol_version=TLSv1.2 \
-          -c password_encryption=scram-sha-256
+          -c password_encryption=scram-sha-256 &
+        PG_PID=$!
+
+        # Açılış sonrası izole n8n_user & n8n_db oluştur (idempotent) + varsa n8n.dump geri yükle
+        (
+          for i in $(seq 1 45); do
+            if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+              psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'n8n_user') THEN CREATE ROLE n8n_user LOGIN PASSWORD '$N8N_DB_PASSWORD'; ELSE ALTER ROLE n8n_user WITH PASSWORD '$N8N_DB_PASSWORD'; END IF; END \$\$;"
+              if ! psql -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='n8n_db'" | grep -q 1; then
+                psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE n8n_db OWNER n8n_user;"
+                psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "REVOKE ALL ON DATABASE n8n_db FROM PUBLIC; GRANT ALL PRIVILEGES ON DATABASE n8n_db TO n8n_user;"
+                if [ -f /mnt/pgbackup/n8n.dump ]; then
+                  pg_restore --no-owner --clean --if-exists -U "$POSTGRES_USER" -d n8n_db /mnt/pgbackup/n8n.dump || true
+                fi
+              fi
+              psql -U "$POSTGRES_USER" -d postgres -c "REVOKE ALL ON DATABASE opspilot_db FROM PUBLIC; REVOKE ALL ON DATABASE opspilot_db FROM n8n_user;" || true
+              break
+            fi
+            sleep 2
+          done
+
+          while true; do
+            sleep 60
+            backup_all
+          done
+        ) &
+        BG_PID=$!
+
+        trap 'kill "$BG_PID" 2>/dev/null || true; backup_all; kill -TERM "$PG_PID" 2>/dev/null || true; wait "$PG_PID"; exit 0' TERM INT
+        wait "$PG_PID"
         EOT
       ]
 
@@ -485,6 +520,10 @@ resource "azurerm_container_app" "postgres" {
       env {
         name        = "POSTGRES_PASSWORD"
         secret_name = "postgres-password"
+      }
+      env {
+        name        = "N8N_DB_PASSWORD"
+        secret_name = "n8n-db-password"
       }
       env {
         name        = "POSTGRES_SERVER_CERT"
@@ -589,6 +628,10 @@ resource "azurerm_container_app" "redis" {
         name        = "REDIS_SERVER_KEY"
         secret_name = "redis-server-key"
       }
+      env {
+        name  = "TLS_CERT_HASH"
+        value = substr(sha256(tls_locally_signed_cert.redis_server.cert_pem), 0, 12)
+      }
     }
 
     min_replicas = 1
@@ -607,133 +650,8 @@ resource "azurerm_container_app" "redis" {
   }
 }
 
-resource "azurerm_container_app" "redpanda" {
-  name                         = "opspilot-redpanda"
-  container_app_environment_id = azurerm_container_app_environment.env.id
-  resource_group_name          = azurerm_resource_group.rg.name
-  revision_mode                = "Single"
-
-  identity {
-    type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.aca_identity.id]
-  }
-
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.aca_identity.id
-  }
-
-  secret {
-    name  = "kafka-server-cert"
-    value = tls_locally_signed_cert.kafka_server.cert_pem
-  }
-
-  secret {
-    name  = "kafka-server-key"
-    value = tls_private_key.kafka_server.private_key_pem
-  }
-
-  secret {
-    name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
-  }
-
-  template {
-    container {
-      name   = "redpanda"
-      image  = "${azurerm_container_registry.acr.login_server}/mirror/redpanda:v24.2.10"
-      cpu    = 1.0
-      memory = "2Gi"
-
-      # VNet içinde dahi SIFIR PLAINTEXT: tüm Kafka trafiği TLS 1.2+ + SASL/SCRAM-SHA-256 ile şifreli ve kimlikli.
-      # Admin API yalnızca container-içi 127.0.0.1:9644'e bağlı (VNet'ten erişilemez).
-      command = [
-        "sh", "-c",
-        <<-EOT
-        set -e
-        mkdir -p /tmp/certs
-        printf '%s\n' "$KAFKA_SERVER_CERT" > /tmp/certs/server.crt
-        printf '%s\n' "$KAFKA_SERVER_KEY" > /tmp/certs/server.key
-        chmod 600 /tmp/certs/server.key
-        cat <<'EOF' > /tmp/.bootstrap.yaml
-        enable_sasl: true
-        superusers:
-          - opspilot
-        EOF
-        cat <<'EOF' > /tmp/redpanda.yaml
-        redpanda:
-          data_directory: /var/lib/redpanda/data
-          node_id: 0
-          developer_mode: true
-          kafka_api:
-            - name: tls_listener
-              address: 0.0.0.0
-              port: 9092
-              authentication_method: sasl
-          advertised_kafka_api:
-            - name: tls_listener
-              address: opspilot-redpanda
-              port: 9092
-          kafka_api_tls:
-            - name: tls_listener
-              enabled: true
-              require_client_auth: false
-              cert_file: /tmp/certs/server.crt
-              key_file: /tmp/certs/server.key
-          admin:
-            - address: 127.0.0.1
-              port: 9644
-          rpc_server:
-            address: 127.0.0.1
-            port: 33145
-        EOF
-        (
-          for i in $(seq 1 45); do
-            if rpk cluster health --api-urls 127.0.0.1:9644 >/dev/null 2>&1; then
-              rpk security user create opspilot -p "$KAFKA_SASL_PASSWORD" --mechanism SCRAM-SHA-256 --api-urls 127.0.0.1:9644 || true
-              break
-            fi
-            sleep 2
-          done
-        ) &
-        exec rpk --config /tmp/redpanda.yaml redpanda start --smp 1 --memory 1G --reserve-memory 0M --overprovisioned --check=false
-        EOT
-      ]
-
-      env {
-        name        = "KAFKA_SERVER_CERT"
-        secret_name = "kafka-server-cert"
-      }
-      env {
-        name        = "KAFKA_SERVER_KEY"
-        secret_name = "kafka-server-key"
-      }
-      env {
-        name        = "KAFKA_SASL_PASSWORD"
-        secret_name = "kafka-sasl-password"
-      }
-    }
-
-    min_replicas = 1
-    max_replicas = 1
-  }
-
-  ingress {
-    external_enabled = false # DIŞ DÜNYAYA KAPALI! (TCP tüneli Redpanda TLS 1.2+ + SASL taşır)
-    exposed_port     = 9092
-    target_port      = 9092
-    transport        = "tcp"
-    traffic_weight {
-      percentage      = 100
-      latest_revision = true
-    }
-  }
-
-  depends_on = [azurerm_role_assignment.acr_pull]
-}
-
 # ==========================================
-# 5.1. İŞ AKIŞI OTOMASYONU: n8n (Sadece VNet İçi — Dışa Kapalı!)
+# 5.1. İŞ AKIŞI OTOMASYONU: n8n (Sadece VNet İçi, İzole Postgres n8n_db, Otomatik X-Webhook-Secret Doğrulamalı)
 # ==========================================
 resource "azurerm_container_app" "n8n" {
   name                         = "opspilot-n8n"
@@ -746,6 +664,16 @@ resource "azurerm_container_app" "n8n" {
     value = random_password.n8n_webhook_secret.result
   }
 
+  secret {
+    name  = "n8n-db-password"
+    value = random_password.n8n_db_password.result
+  }
+
+  secret {
+    name  = "n8n-encryption-key"
+    value = random_password.n8n_encryption_key.result
+  }
+
   template {
     container {
       name   = "n8n"
@@ -753,6 +681,150 @@ resource "azurerm_container_app" "n8n" {
       cpu    = 0.5
       memory = "1Gi"
 
+      # SQLite SMB kilidi yerine izole Postgres n8n_db (TLS 1.3) + otomatik X-Webhook-Secret doğrulamalı webhook akışı
+      command = [
+        "sh", "-c",
+        <<-EOT
+        set -e
+        cat <<'WF' > /tmp/incident-alert-workflow.json
+        [{
+          "id": "opspilotIncidentAlert1",
+          "name": "OpsPilot Incident Alert (Authenticated)",
+          "active": true,
+          "nodes": [
+            {
+              "parameters": {
+                "httpMethod": "POST",
+                "path": "incident-alert",
+                "responseMode": "responseNode",
+                "options": {}
+              },
+              "id": "node-webhook",
+              "name": "Webhook",
+              "type": "n8n-nodes-base.webhook",
+              "typeVersion": 2,
+              "position": [240, 300],
+              "webhookId": "opspilot-incident-alert"
+            },
+            {
+              "parameters": {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-secret",
+                      "leftValue": "={{ $json.headers['x-webhook-secret'] || '' }}",
+                      "rightValue": "={{ $env.OPSPILOT_WEBHOOK_SECRET }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "options": {}
+              },
+              "id": "node-auth-if",
+              "name": "Verify X-Webhook-Secret",
+              "type": "n8n-nodes-base.if",
+              "typeVersion": 2,
+              "position": [480, 300]
+            },
+            {
+              "parameters": {
+                "respondWith": "json",
+                "responseBody": "={{ JSON.stringify({ status: 'accepted', tenant_id: $json.body.tenant_id || $json.headers['x-tenant-id'] || null, incident_id: $json.body.incident_id || null }) }}",
+                "options": { "responseCode": 200 }
+              },
+              "id": "node-ok",
+              "name": "Respond 200 OK",
+              "type": "n8n-nodes-base.respondToWebhook",
+              "typeVersion": 1.1,
+              "position": [720, 200]
+            },
+            {
+              "parameters": {
+                "respondWith": "json",
+                "responseBody": "{\"detail\":\"Invalid webhook secret\"}",
+                "options": { "responseCode": 401 }
+              },
+              "id": "node-unauth",
+              "name": "Respond 401 Unauthorized",
+              "type": "n8n-nodes-base.respondToWebhook",
+              "typeVersion": 1.1,
+              "position": [720, 420]
+            }
+          ],
+          "connections": {
+            "Webhook": {
+              "main": [[{ "node": "Verify X-Webhook-Secret", "type": "main", "index": 0 }]]
+            },
+            "Verify X-Webhook-Secret": {
+              "main": [
+                [{ "node": "Respond 200 OK", "type": "main", "index": 0 }],
+                [{ "node": "Respond 401 Unauthorized", "type": "main", "index": 0 }]
+              ]
+            }
+          },
+          "settings": { "executionOrder": "v1" }
+        }]
+        WF
+        for i in $(seq 1 20); do
+          if n8n import:workflow --input=/tmp/incident-alert-workflow.json; then
+            n8n update:workflow --id=opspilotIncidentAlert1 --active=true || true
+            break
+          fi
+          sleep 3
+        done
+        exec n8n start
+        EOT
+      ]
+
+      env {
+        name  = "DB_TYPE"
+        value = "postgresdb"
+      }
+      env {
+        name  = "DB_POSTGRESDB_HOST"
+        value = "opspilot-postgres"
+      }
+      env {
+        name  = "DB_POSTGRESDB_PORT"
+        value = "5432"
+      }
+      env {
+        name  = "DB_POSTGRESDB_DATABASE"
+        value = "n8n_db"
+      }
+      env {
+        name  = "DB_POSTGRESDB_USER"
+        value = "n8n_user"
+      }
+      env {
+        name        = "DB_POSTGRESDB_PASSWORD"
+        secret_name = "n8n-db-password"
+      }
+      env {
+        name  = "DB_POSTGRESDB_SSL_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED"
+        value = "false"
+      }
+      env {
+        name        = "N8N_ENCRYPTION_KEY"
+        secret_name = "n8n-encryption-key"
+      }
+      env {
+        name  = "N8N_BLOCK_ENV_ACCESS_IN_NODE"
+        value = "false"
+      }
       env {
         name  = "N8N_HOST"
         value = "opspilot-n8n"
@@ -769,17 +841,6 @@ resource "azurerm_container_app" "n8n" {
         name        = "OPSPILOT_WEBHOOK_SECRET"
         secret_name = "n8n-webhook-secret"
       }
-
-      volume_mounts {
-        name = "n8n-volume"
-        path = "/home/node/.n8n"
-      }
-    }
-
-    volume {
-      name         = "n8n-volume"
-      storage_type = "AzureFile"
-      storage_name = azurerm_container_app_environment_storage.n8n_mount.name
     }
 
     min_replicas = 1
@@ -797,7 +858,7 @@ resource "azurerm_container_app" "n8n" {
     }
   }
 
-  depends_on = [azurerm_container_app_environment_storage.n8n_mount]
+  depends_on = [azurerm_container_app.postgres]
 }
 
 # ==========================================
@@ -851,7 +912,7 @@ resource "azurerm_container_app" "api" {
 
   secret {
     name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
+    value = azurerm_eventhub_namespace.kafka.default_primary_connection_string
   }
 
   secret {
@@ -891,6 +952,10 @@ resource "azurerm_container_app" "api" {
         secret_name = "kafka-ca-cert"
       }
       env {
+        name  = "TLS_CA_HASH"
+        value = substr(sha256(tls_self_signed_cert.kafka_ca.cert_pem), 0, 12)
+      }
+      env {
         name        = "KAFKA_MESSAGE_SECRET"
         secret_name = "kafka-message-secret"
       }
@@ -904,7 +969,7 @@ resource "azurerm_container_app" "api" {
       }
       env {
         name  = "KAFKA_SASL_MECHANISM"
-        value = "SCRAM-SHA-256"
+        value = "PLAIN"
       }
       env {
         name  = "KAFKA_SASL_USERNAME"
@@ -913,10 +978,6 @@ resource "azurerm_container_app" "api" {
       env {
         name        = "KAFKA_SASL_PASSWORD"
         secret_name = "kafka-sasl-password"
-      }
-      env {
-        name        = "KAFKA_SSL_CA_CERT"
-        secret_name = "kafka-ca-cert"
       }
       env {
         name  = "OTLP_ENDPOINT"
@@ -1002,12 +1063,7 @@ resource "azurerm_container_app" "incident_worker" {
 
   secret {
     name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
-  }
-
-  secret {
-    name  = "kafka-ca-cert"
-    value = tls_self_signed_cert.kafka_ca.cert_pem
+    value = azurerm_eventhub_namespace.kafka.default_primary_connection_string
   }
 
   template {
@@ -1017,6 +1073,10 @@ resource "azurerm_container_app" "incident_worker" {
       cpu    = 0.25
       memory = "0.5Gi"
 
+      env {
+        name  = "PYTHONPATH"
+        value = "/app"
+      }
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"
@@ -1035,7 +1095,7 @@ resource "azurerm_container_app" "incident_worker" {
       }
       env {
         name  = "KAFKA_SASL_MECHANISM"
-        value = "SCRAM-SHA-256"
+        value = "PLAIN"
       }
       env {
         name        = "KAFKA_SASL_USERNAME"
@@ -1044,10 +1104,6 @@ resource "azurerm_container_app" "incident_worker" {
       env {
         name        = "KAFKA_SASL_PASSWORD"
         secret_name = "kafka-sasl-password"
-      }
-      env {
-        name        = "KAFKA_SSL_CA_CERT"
-        secret_name = "kafka-ca-cert"
       }
       env {
         name  = "OTLP_ENDPOINT"
@@ -1067,7 +1123,7 @@ resource "azurerm_container_app" "incident_worker" {
         consumerGroup    = "incident-engine-group"
         lagThreshold     = "1"
         tls              = "enable"
-        sasl             = "scram_sha256"
+        sasl             = "plaintext"
       }
       authentication {
         secret_name       = "kafka-sasl-username"
@@ -1077,10 +1133,6 @@ resource "azurerm_container_app" "incident_worker" {
         secret_name       = "kafka-sasl-password"
         trigger_parameter = "password"
       }
-      authentication {
-        secret_name       = "kafka-ca-cert"
-        trigger_parameter = "ca"
-      }
     }
   }
 
@@ -1088,10 +1140,14 @@ resource "azurerm_container_app" "incident_worker" {
     ignore_changes = [
       template[0].container[0].image,
       template[0].container[0].command,
+      template[0].container[0].args,
     ]
   }
 
-  depends_on = [azurerm_role_assignment.acr_pull]
+  depends_on = [
+    azurerm_role_assignment.acr_pull,
+    azurerm_eventhub_consumer_group.incident_engine,
+  ]
 }
 
 resource "azurerm_container_app" "ai_worker" {
@@ -1132,12 +1188,7 @@ resource "azurerm_container_app" "ai_worker" {
 
   secret {
     name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
-  }
-
-  secret {
-    name  = "kafka-ca-cert"
-    value = tls_self_signed_cert.kafka_ca.cert_pem
+    value = azurerm_eventhub_namespace.kafka.default_primary_connection_string
   }
 
   template {
@@ -1147,6 +1198,10 @@ resource "azurerm_container_app" "ai_worker" {
       cpu    = 0.5
       memory = "1Gi"
 
+      env {
+        name  = "PYTHONPATH"
+        value = "/app"
+      }
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"
@@ -1173,7 +1228,7 @@ resource "azurerm_container_app" "ai_worker" {
       }
       env {
         name  = "KAFKA_SASL_MECHANISM"
-        value = "SCRAM-SHA-256"
+        value = "PLAIN"
       }
       env {
         name        = "KAFKA_SASL_USERNAME"
@@ -1182,10 +1237,6 @@ resource "azurerm_container_app" "ai_worker" {
       env {
         name        = "KAFKA_SASL_PASSWORD"
         secret_name = "kafka-sasl-password"
-      }
-      env {
-        name        = "KAFKA_SSL_CA_CERT"
-        secret_name = "kafka-ca-cert"
       }
       env {
         name  = "OTLP_ENDPOINT"
@@ -1205,7 +1256,7 @@ resource "azurerm_container_app" "ai_worker" {
         consumerGroup    = "ai-engine-group"
         lagThreshold     = "1"
         tls              = "enable"
-        sasl             = "scram_sha256"
+        sasl             = "plaintext"
       }
       authentication {
         secret_name       = "kafka-sasl-username"
@@ -1215,10 +1266,6 @@ resource "azurerm_container_app" "ai_worker" {
         secret_name       = "kafka-sasl-password"
         trigger_parameter = "password"
       }
-      authentication {
-        secret_name       = "kafka-ca-cert"
-        trigger_parameter = "ca"
-      }
     }
   }
 
@@ -1226,10 +1273,14 @@ resource "azurerm_container_app" "ai_worker" {
     ignore_changes = [
       template[0].container[0].image,
       template[0].container[0].command,
+      template[0].container[0].args,
     ]
   }
 
-  depends_on = [azurerm_role_assignment.acr_pull]
+  depends_on = [
+    azurerm_role_assignment.acr_pull,
+    azurerm_eventhub_consumer_group.ai_engine,
+  ]
 }
 
 resource "azurerm_container_app" "notification_adapter" {
@@ -1265,12 +1316,7 @@ resource "azurerm_container_app" "notification_adapter" {
 
   secret {
     name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
-  }
-
-  secret {
-    name  = "kafka-ca-cert"
-    value = tls_self_signed_cert.kafka_ca.cert_pem
+    value = azurerm_eventhub_namespace.kafka.default_primary_connection_string
   }
 
   template {
@@ -1280,6 +1326,10 @@ resource "azurerm_container_app" "notification_adapter" {
       cpu    = 0.25
       memory = "0.5Gi"
 
+      env {
+        name  = "PYTHONPATH"
+        value = "/app"
+      }
       env {
         name  = "KAFKA_BROKER_URL"
         value = local.kafka_broker
@@ -1294,7 +1344,7 @@ resource "azurerm_container_app" "notification_adapter" {
       }
       env {
         name  = "KAFKA_SASL_MECHANISM"
-        value = "SCRAM-SHA-256"
+        value = "PLAIN"
       }
       env {
         name        = "KAFKA_SASL_USERNAME"
@@ -1303,10 +1353,6 @@ resource "azurerm_container_app" "notification_adapter" {
       env {
         name        = "KAFKA_SASL_PASSWORD"
         secret_name = "kafka-sasl-password"
-      }
-      env {
-        name        = "KAFKA_SSL_CA_CERT"
-        secret_name = "kafka-ca-cert"
       }
       env {
         name  = "N8N_WEBHOOK_URL"
@@ -1334,7 +1380,7 @@ resource "azurerm_container_app" "notification_adapter" {
         consumerGroup    = "notification-adapter-group"
         lagThreshold     = "1"
         tls              = "enable"
-        sasl             = "scram_sha256"
+        sasl             = "plaintext"
       }
       authentication {
         secret_name       = "kafka-sasl-username"
@@ -1344,10 +1390,6 @@ resource "azurerm_container_app" "notification_adapter" {
         secret_name       = "kafka-sasl-password"
         trigger_parameter = "password"
       }
-      authentication {
-        secret_name       = "kafka-ca-cert"
-        trigger_parameter = "ca"
-      }
     }
   }
 
@@ -1355,93 +1397,19 @@ resource "azurerm_container_app" "notification_adapter" {
     ignore_changes = [
       template[0].container[0].image,
       template[0].container[0].command,
+      template[0].container[0].args,
     ]
   }
 
-  depends_on = [azurerm_role_assignment.acr_pull]
+  depends_on = [
+    azurerm_role_assignment.acr_pull,
+    azurerm_eventhub_consumer_group.notification_adapter,
+  ]
 }
 
 # ==========================================
-# 6. TEK SEFERLİK VNet GÖREVLERİ (Kafka Topic Bootstrap & DB Migration)
+# 6. TEK SEFERLİK VNet GÖREVİ (DB Migration)
 # ==========================================
-resource "azurerm_container_app_job" "kafka_init" {
-  name                         = "caj-opspilot-kafka-init"
-  location                     = azurerm_resource_group.rg.location
-  resource_group_name          = azurerm_resource_group.rg.name
-  container_app_environment_id = azurerm_container_app_environment.env.id
-
-  replica_timeout_in_seconds = 120
-  replica_retry_limit        = 1
-
-  manual_trigger_config {
-    parallelism              = 1
-    replica_completion_count = 1
-  }
-
-  identity {
-    type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.aca_identity.id]
-  }
-
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.aca_identity.id
-  }
-
-  secret {
-    name  = "kafka-ca-cert"
-    value = tls_self_signed_cert.kafka_ca.cert_pem
-  }
-
-  secret {
-    name  = "kafka-sasl-password"
-    value = random_password.kafka_sasl_password.result
-  }
-
-  template {
-    container {
-      name   = "kafka-init"
-      image  = "${azurerm_container_registry.acr.login_server}/mirror/redpanda:v24.2.10"
-      cpu    = 0.25
-      memory = "0.5Gi"
-      command = [
-        "sh", "-c",
-        <<-EOT
-        set -e
-        printf '%s\n' "$KAFKA_SSL_CA_CERT" > /tmp/ca.crt
-        for t in telemetry_events ai_analysis_tasks ai_analysis_completed telemetry_dlq ai_analysis_dlq notification_dlq; do
-          rpk topic create "$t" --partitions 3 --replicas 1 \
-            -X brokers=opspilot-redpanda:9092 \
-            -X tls.enabled=true \
-            -X tls.ca=/tmp/ca.crt \
-            -X sasl.mechanism=SCRAM-SHA-256 \
-            -X user=opspilot \
-            -X pass="$KAFKA_SASL_PASSWORD" || true
-        done
-        rpk topic list \
-          -X brokers=opspilot-redpanda:9092 \
-          -X tls.enabled=true \
-          -X tls.ca=/tmp/ca.crt \
-          -X sasl.mechanism=SCRAM-SHA-256 \
-          -X user=opspilot \
-          -X pass="$KAFKA_SASL_PASSWORD"
-        EOT
-      ]
-
-      env {
-        name        = "KAFKA_SSL_CA_CERT"
-        secret_name = "kafka-ca-cert"
-      }
-      env {
-        name        = "KAFKA_SASL_PASSWORD"
-        secret_name = "kafka-sasl-password"
-      }
-    }
-  }
-
-  depends_on = [azurerm_container_app.redpanda]
-}
-
 resource "azurerm_container_app_job" "migrate" {
   name                         = "caj-opspilot-migrate"
   location                     = azurerm_resource_group.rg.location
@@ -1517,4 +1485,8 @@ output "n8n_internal_fqdn" {
 
 output "postgres_fqdn" {
   value = "opspilot-postgres"
+}
+
+output "kafka_eventhub_broker" {
+  value = local.kafka_broker
 }

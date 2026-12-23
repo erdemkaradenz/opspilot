@@ -16,7 +16,6 @@ on:
 env:
   RESOURCE_GROUP: "rg-opspilot-dev"
   CONTAINER_APP_NAME: "ca-opspilot-api"
-  KAFKA_INIT_JOB_NAME: "caj-opspilot-kafka-init"
   MIGRATION_JOB_NAME: "caj-opspilot-migrate"
   IMAGE_NAME: "opspilot-api"
 
@@ -70,32 +69,8 @@ jobs:
       - name: Ensure containerapp CLI extension
         run: az extension add --name containerapp --upgrade --only-show-errors
 
-      # ── KAPI 2a: Redpanda Topic Bootstrap (3 partition — KEDA cold-start koruması) ──
-      - name: Bootstrap Kafka Topics (Container Apps Job)
-        run: |
-          EXECUTION=$(az containerapp job start \
-            --name "${{ env.KAFKA_INIT_JOB_NAME }}" \
-            --resource-group "${{ env.RESOURCE_GROUP }}" \
-            --query name -o tsv)
-          echo "Kafka init execution: $EXECUTION"
-
-          for i in $(seq 1 18); do
-            STATUS=$(az containerapp job execution show \
-              --name "${{ env.KAFKA_INIT_JOB_NAME }}" \
-              --resource-group "${{ env.RESOURCE_GROUP }}" \
-              --job-execution-name "$EXECUTION" \
-              --query properties.status -o tsv)
-            echo "Kafka init durum: $STATUS ($i/18)"
-            case "$STATUS" in
-              Succeeded) echo "Kafka topic'leri hazır."; exit 0 ;;
-              Failed|Stopped|Degraded) echo "Kafka init BAŞARISIZ. Deploy iptal."; exit 1 ;;
-            esac
-            sleep 10
-          done
-          echo "Kafka init zaman aşımına uğradı."
-          exit 1
-
-      # ── KAPI 2b: Veritabanı göçü (tek seferlik, VNet içinde). Başarısızsa deploy YAPILMAZ. ──
+      # ── KAPI 2: Veritabanı göçü (tek seferlik, VNet içinde). Başarısızsa deploy YAPILMAZ. ──
+      # (Not: Kafka topic/Event Hubs kaynakları Terraform tarafından kalıcı yönetilir.)
       - name: Run Alembic Migrations (Container Apps Job)
         run: |
           az containerapp job update \
