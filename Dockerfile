@@ -5,7 +5,7 @@ FROM python:3.10-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    POETRY_VERSION=2.0.1
+    POETRY_VERSION=2.4.3
 
 WORKDIR /app
 
@@ -15,15 +15,15 @@ RUN pip install --no-cache-dir "poetry==$POETRY_VERSION" poetry-plugin-export
 # Sadece bağımlılık dosyalarını kopyala (Layer Caching için)
 COPY pyproject.toml poetry.lock ./
 
-# Docker içindeki Poetry sürümüyle kilit dosyasını senkronize et (Lokal sürüm farklarını ezmek için)
-RUN poetry lock
+# Commit edilmiş poetry.lock dosyasının pyproject.toml ile tutarlı olduğunu doğrula (yeniden çözme!)
+RUN poetry check --lock
 
-# Mimarın Hamlesi: Poetry'i kullanarak kilitli ve güvenilir bir requirements.txt üret
-RUN poetry export -f requirements.txt --output requirements.txt --without-hashes
+# Mimarın Hamlesi: Poetry'den SHA-256 hash'leriyle birlikte kilitli requirements.txt üret
+RUN poetry export -f requirements.txt --output requirements.txt
 
-# C derleyicilerini kur ve wheel'ları (tekerlekleri) derle
+# C derleyicilerini kur ve hash doğrulamasıyla wheel'ları derle
 RUN apt-get update && apt-get install -y --no-install-recommends gcc build-essential libpq-dev \
-    && pip wheel --no-cache-dir --no-deps --wheel-dir /usr/src/app/wheels -r requirements.txt
+    && pip wheel --no-cache-dir --no-deps --require-hashes --wheel-dir /usr/src/app/wheels -r requirements.txt
 
 # ==========================================
 # AŞAMA 2: RUNNER (Üretim İmajı - Poetry'siz ve Hafif)
@@ -60,5 +60,7 @@ RUN chown -R opsuser:opsgroup /app
 USER opsuser
 EXPOSE 8000
 
-# Önce şema güncellenir, sonra tohumlama yapılır, en son web sunucusu ayağa kalkar!
-CMD ["sh", "-c", "alembic upgrade head && python seed.py && uvicorn main:app --host 0.0.0.0 --port 8000"]
+# DİKKAT: Migration ve seed burada ÇALIŞMAZ!
+# Birden fazla replika aynı anda `alembic upgrade head` koşarsa DB lock/deadlock yaşanır.
+# Şema güncellemesi CI/CD sırasında tek seferlik Container Apps Job (caj-opspilot-migrate) ile yapılır.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

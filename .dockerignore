@@ -22,4 +22,6 @@ alembic/versions/__pycache__
 
 # Test ve Dökümanlar
 tests/
-README.md
+docs/
+graphify-out/
+*.md

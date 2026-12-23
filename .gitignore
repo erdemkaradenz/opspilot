@@ -35,3 +35,12 @@ override.tf.json
 *_override.tf.json
 
 # NOT: .terraform.lock.hcl dosyası commit EDİLMELİDİR (Poetry lock gibi davranır).
+
+# Graphify yerel bilgi grafiği çıktıları
+graphify-out/
+
+# İç dokümantasyon, yol haritası ve güvenlik raporları (GitHub'a çıkmaz)
+docs/
+architecture_plan.md
+security-report.md
+mevcut-mimari-tamamlananlar.md

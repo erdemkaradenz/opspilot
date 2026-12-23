@@ -3,7 +3,7 @@ from datetime import datetime
 
 import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -49,15 +49,18 @@ class User(TenantAwareModel):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(
         String(50), nullable=False
-    )  # Admin, Engineer, Viewer
+    )  # Owner, Admin, Engineer, Viewer
 
     __table_args__ = (
+        UniqueConstraint("org_id", "email", name="uq_users_org_email"),
         Index(
             "ix_users_org_id", "org_id"
         ),  # 10 bin kullanıcıda veritabanının kilitlenmemesi için index!
+        Index("ix_users_email", "email"),
     )
 
 
@@ -80,6 +83,11 @@ class Incident(TenantAwareModel):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    service_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("services.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     fingerprint: Mapped[str] = mapped_column(String(255), nullable=False)
     severity: Mapped[str] = mapped_column(
         SQLEnum(IncidentSeverity), default=IncidentSeverity.SEV_3, nullable=False
@@ -90,19 +98,31 @@ class Incident(TenantAwareModel):
     )
     resolved_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
-    # --- AI VE RAG KOLONLARI BURAYA GELECEK ---
+    # --- AI VE RAG KOLONLARI ---
     ai_rca_summary: Mapped[str] = mapped_column(Text, nullable=True)
 
-    # DİKKAT: Gemini text-embedding-004 kullandığımız için boyut 768!
-    # Eğer buraya 1536 yazarsan veya boş bırakırsan DB tokatlar.
+    # Gemini embedding (MRL dimensions=768)
     embedding: Mapped[list[float]] = mapped_column(Vector(768), nullable=True)
 
     __table_args__ = (
         Index("ix_incidents_tenant_fingerprint", "org_id", "fingerprint"),
+        Index(
+            "uq_incidents_open_tenant_fingerprint",
+            "org_id",
+            "fingerprint",
+            unique=True,
+            postgresql_where=sa.text("status = 'open'"),
+        ),
+        Index(
+            "ix_incidents_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
     )
 
 
-class IncidentEvidence(Base):
+class IncidentEvidence(TenantAwareModel):
     __tablename__ = "incident_evidence"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -115,3 +135,8 @@ class IncidentEvidence(Base):
         String(100)
     )  # Olayın kaynağı (örn: TELEMETRY)
     content: Mapped[dict] = mapped_column(JSON, nullable=False)  # Logun asıl gövdesi
+
+    __table_args__ = (
+        Index("ix_incident_evidence_incident_id", "incident_id"),
+        Index("ix_incident_evidence_org_id", "org_id"),
+    )

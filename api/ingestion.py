@@ -1,66 +1,58 @@
+# api/ingestion.py
 from typing import Annotated
 
 from aiokafka import AIOKafkaProducer
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from opentelemetry.propagate import inject
 
+from core.auth import WRITE_ROLES, AuthUser, require_roles
+from core.observability import build_kafka_headers
+from core.rate_limit import enforce_rate_limit
 from schemas.telemetry import TelemetryEvent
 
 router = APIRouter()
-kafka_producer: AIOKafkaProducer = None
+kafka_producer: AIOKafkaProducer | None = None
+
+RATE_LIMIT_MAX_REQUESTS = 5
+RATE_LIMIT_WINDOW_SECONDS = 10
 
 
-async def get_kafka_producer():
+async def get_kafka_producer() -> AIOKafkaProducer:
+    if kafka_producer is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Messaging service unavailable",
+        )
     return kafka_producer
 
 
-async def custom_rate_limiter(request: Request):
-    """
-    Saf Redis INCR tabanlı, sıfır maliyetli Rate Limiter.
-    Client IP'sine göre saniyede maksimum 5 isteğe izin verir.
-    """
-    redis = request.app.state.redis
-    client_ip = request.client.host
-    key = f"rate_limit:ip:{client_ip}"
-
-    # Atomic sayaç artırımı (Redis çok hızlıdır, DB'yi yormaz)
-    requests = await redis.incr(key)
-
-    # Eğer anahtar yeni oluşturulduysa, 1 saniye sonra yok olması için (TTL) süre tanımla
-    if requests == 1:
-        await redis.expire(key, 10)
-
-    if requests > 5:
-        raise HTTPException(
-            status_code=429, detail="Too Many Requests - OpsPilot Shield"
-        )
-
-
-@router.post(
-    "/telemetry/events",
-    status_code=202,
-    dependencies=[
-        Depends(custom_rate_limiter)
-    ],  # Kendi yazdığımız koruma kalkanı devrede
-)
+@router.post("/telemetry/events", status_code=202)
 async def ingest_telemetry(
+    request: Request,
     event: TelemetryEvent,
+    user: Annotated[AuthUser, Depends(require_roles(*WRITE_ROLES))],
     producer: Annotated[AIOKafkaProducer, Depends(get_kafka_producer)],
 ):
+    """
+    Telemetri olayını doğrular; kimlik doğrulama sonrası kiracı bazlı (org_id)
+    hız sınırı uygular ve trace header'larıyla Kafka'ya yazar.
+    """
+    if event.tenant_id != user.org_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Event tenant_id oturumdaki kiracı ile eşleşmiyor.",
+        )
+
+    await enforce_rate_limit(
+        request,
+        f"rate_limit:telemetry:tenant:{user.org_id}",
+        max_requests=RATE_LIMIT_MAX_REQUESTS,
+        window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+    )
+
     message = event.model_dump_json().encode("utf-8")
-
-    # ingest_telemetry fonksiyonunun içine, producer.send_and_wait kodundan hemen önce şunu ekle:
-    headers = {}
-    # Mevcut Trace ID'yi Kafka headers'ına enjekte et
-    inject(headers)
-
-    # Byte'a çevirirken dictionary'yi Kafka'nın kabul edeceği List[Tuple[str, bytes]] formatına sokuyoruz
-    kafka_headers = [(k, v.encode("utf-8")) for k, v in headers.items()]
-
-    # producer kısmını güncelle
     await producer.send_and_wait(
-        "telemetry_events", value=message, headers=kafka_headers
+        "telemetry_events", value=message, headers=build_kafka_headers(message)
     )
 
     return JSONResponse(

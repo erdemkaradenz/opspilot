@@ -1,4 +1,4 @@
-name: Deploy OpsPilot API to Azure Container Apps
+name: Deploy OpsPilot Platform to Azure Container Apps
 
 on:
   push:
@@ -8,16 +8,25 @@ on:
       - 'README.md'
       - 'docs/**'
       - '.gitignore'
-  workflow_dispatch: # Manuel tetikleme butonu
+      - 'architecture_plan.md'
+      - 'security-report.md'
+      - 'mevcut-mimari-tamamlananlar.md'
+  workflow_dispatch:
 
 env:
   RESOURCE_GROUP: "rg-opspilot-dev"
   CONTAINER_APP_NAME: "ca-opspilot-api"
-  ACR_NAME: "acropspilotrv74o" # main.tf içinde tanımladığın benzersiz ACR adı
+  KAFKA_INIT_JOB_NAME: "caj-opspilot-kafka-init"
+  MIGRATION_JOB_NAME: "caj-opspilot-migrate"
   IMAGE_NAME: "opspilot-api"
 
 jobs:
+  # ── KAPI 1: Lint + Testler. Geçemeyen kod derlenmez, dağıtılmaz. ──
+  test:
+    uses: ./.github/workflows/ci.yml
+
   build-and-deploy:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -33,9 +42,18 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Log in to Azure Container Registry (ACR)
+      - name: Resolve ACR Name Dynamically
         run: |
-          az acr login --name ${{ env.ACR_NAME }}
+          ACR_NAME=$(az acr list --resource-group "${{ env.RESOURCE_GROUP }}" --query "[0].name" -o tsv)
+          if [ -z "$ACR_NAME" ]; then
+            echo "HATA: ${{ env.RESOURCE_GROUP }} içinde ACR bulunamadı. Önce terraform apply çalıştırın."
+            exit 1
+          fi
+          echo "ACR_NAME=$ACR_NAME" >> "$GITHUB_ENV"
+          echo "Hedef ACR: $ACR_NAME"
+
+      - name: Log in to Azure Container Registry (ACR)
+        run: az acr login --name "${{ env.ACR_NAME }}"
 
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v5
@@ -49,36 +67,122 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Deploy to Azure Container App
-        uses: azure/container-apps-deploy-action@v1
-        with:
-          acrName: ${{ env.ACR_NAME }}
-          containerAppName: ${{ env.CONTAINER_APP_NAME }}
-          resourceGroup: ${{ env.RESOURCE_GROUP }}
-          imageToDeploy: ${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}
-      
-      
+      - name: Ensure containerapp CLI extension
+        run: az extension add --name containerapp --upgrade --only-show-errors
 
-      - name: Run Smoke Test & Health Check
+      # ── KAPI 2a: Redpanda Topic Bootstrap (3 partition — KEDA cold-start koruması) ──
+      - name: Bootstrap Kafka Topics (Container Apps Job)
         run: |
-          APP_URL=$(az containerapp show \
-            --name ${{ env.CONTAINER_APP_NAME }} \
-            --resource-group ${{ env.RESOURCE_GROUP }} \
-            --query "properties.configuration.ingress.fqdn" \
-            -o tsv)
-          
-          echo "Hedef URL: https://$APP_URL/docs"
-          
-          # Container'ın ayağa kalkması için kısa bir bekleme ve probe testi
-          for i in {1..6}; do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "https://$APP_URL/docs" || true)
-            if [ "$STATUS" -eq 200 ]; then
-              echo "Sistem ayakta! HTTP 200 alındı."
-              exit 0
-            fi
-            echo "Ayağa kalkması bekleniyor (Deneme $i/6)... Durum: $STATUS"
+          EXECUTION=$(az containerapp job start \
+            --name "${{ env.KAFKA_INIT_JOB_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --query name -o tsv)
+          echo "Kafka init execution: $EXECUTION"
+
+          for i in $(seq 1 18); do
+            STATUS=$(az containerapp job execution show \
+              --name "${{ env.KAFKA_INIT_JOB_NAME }}" \
+              --resource-group "${{ env.RESOURCE_GROUP }}" \
+              --job-execution-name "$EXECUTION" \
+              --query properties.status -o tsv)
+            echo "Kafka init durum: $STATUS ($i/18)"
+            case "$STATUS" in
+              Succeeded) echo "Kafka topic'leri hazır."; exit 0 ;;
+              Failed|Stopped|Degraded) echo "Kafka init BAŞARISIZ. Deploy iptal."; exit 1 ;;
+            esac
             sleep 10
           done
-          
-          echo "Hata: Uygulama belirlenen sürede 200 dönmedi!"
+          echo "Kafka init zaman aşımına uğradı."
+          exit 1
+
+      # ── KAPI 2b: Veritabanı göçü (tek seferlik, VNet içinde). Başarısızsa deploy YAPILMAZ. ──
+      - name: Run Alembic Migrations (Container Apps Job)
+        run: |
+          az containerapp job update \
+            --name "${{ env.MIGRATION_JOB_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            --only-show-errors -o none
+
+          EXECUTION=$(az containerapp job start \
+            --name "${{ env.MIGRATION_JOB_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --query name -o tsv)
+          echo "Migration execution: $EXECUTION"
+
+          for i in $(seq 1 60); do
+            STATUS=$(az containerapp job execution show \
+              --name "${{ env.MIGRATION_JOB_NAME }}" \
+              --resource-group "${{ env.RESOURCE_GROUP }}" \
+              --job-execution-name "$EXECUTION" \
+              --query properties.status -o tsv)
+            echo "Migration durum: $STATUS ($i/60)"
+            case "$STATUS" in
+              Succeeded) echo "Migration başarılı."; exit 0 ;;
+              Failed|Stopped|Degraded) echo "Migration BAŞARISIZ. Deploy iptal."; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Migration zaman aşımına uğradı. Deploy iptal."
+          exit 1
+
+      # ── KAPI 3: Tek İmaj, 4 Görev (API + 3 Worker) ──
+      - name: Deploy API Container App
+        run: |
+          az containerapp update \
+            --name "ca-opspilot-api" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            --only-show-errors -o none
+
+      - name: Deploy Incident Worker Container App
+        run: |
+          az containerapp update \
+            --name "ca-opspilot-incident-worker" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            --command "python" "-m" "workers.incident_worker" \
+            --only-show-errors -o none
+
+      - name: Deploy AI Worker Container App
+        run: |
+          az containerapp update \
+            --name "ca-opspilot-ai-worker" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            --command "python" "-m" "workers.ai_worker" \
+            --only-show-errors -o none
+
+      - name: Deploy Notification Adapter Container App
+        run: |
+          az containerapp update \
+            --name "ca-opspilot-notification-adapter" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            --command "python" "-m" "workers.notification_adapter" \
+            --only-show-errors -o none
+
+      # ── KAPI 4: Gerçek Readiness Probe Doğrulaması (/health/ready) ──
+      - name: Run Smoke Test & Readiness Check
+        run: |
+          APP_URL=$(az containerapp show \
+            --name "${{ env.CONTAINER_APP_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --query "properties.configuration.ingress.fqdn" \
+            -o tsv)
+
+          echo "Hedef Readiness URL: https://$APP_URL/health/ready"
+
+          for i in $(seq 1 12); do
+            BODY=$(curl -sS -w "\n%{http_code}" "https://$APP_URL/health/ready" || true)
+            STATUS=$(echo "$BODY" | tail -n1)
+            echo "Deneme $i/12 -> HTTP $STATUS"
+            if [ "$STATUS" -eq 200 ]; then
+              echo "Sistem hazır! Yanıt: $(echo "$BODY" | head -n -1)"
+              exit 0
+            fi
+            sleep 10
+          done
+
+          echo "Hata: /health/ready belirlenen sürede HTTP 200 dönmedi!"
           exit 1

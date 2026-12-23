@@ -1,10 +1,11 @@
 name: OpsPilot CI
 
 on:
-  push:
-    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  # main'e push'ta bu workflow deploy.yml tarafından çağrılır (deploy'dan ÖNCE bloklayıcı kapı).
+  # Ayrı bir push tetikleyicisi yok; aksi halde testler iki kez ve deploy'la paralel koşardı.
+  workflow_call:
 
 jobs:
   test:

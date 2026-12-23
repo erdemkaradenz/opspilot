@@ -16,12 +16,24 @@ def setup_tracing(service_name: str):
     if isinstance(trace.get_tracer_provider(), TracerProvider):
         return trace.get_tracer(__name__)
 
+    jaeger_endpoint = os.environ.get("OTLP_ENDPOINT", "").strip()
+    if not jaeger_endpoint:
+        # OTLP collector yapılandırılmamışsa (CI / minimal ortam) sessiz no-op dön
+        return trace.get_tracer(__name__)
+
     resource = Resource(attributes={"service.name": service_name})
     provider = TracerProvider(resource=resource)
 
-    # OTLP Exporter (Docker'daki Jaeger'a bağlanır)
-    jaeger_endpoint = os.environ["OTLP_ENDPOINT"]
-    exporter = OTLPSpanExporter(endpoint=jaeger_endpoint, insecure=True)
+    # TLS varsayılan olarak şemaya göre seçilir (https:// -> TLS, http:// -> insecure)
+    insecure_override = os.environ.get("OTLP_INSECURE", "").strip().lower()
+    if insecure_override in {"true", "1", "yes"}:
+        insecure = True
+    elif insecure_override in {"false", "0", "no"}:
+        insecure = False
+    else:
+        insecure = jaeger_endpoint.startswith("http://")
+
+    exporter = OTLPSpanExporter(endpoint=jaeger_endpoint, insecure=insecure)
 
     # Asenkron ve batch (toplu) gönderim (Sistemi yavaşlatmaz)
     processor = BatchSpanProcessor(exporter)

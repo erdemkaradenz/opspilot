@@ -6,10 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class OrganizationCreate(BaseModel):
+    # plan istemciden alınmaz; yeni organizasyonlar sunucu tarafında 'free' oluşturulur
     name: str = Field(..., min_length=1, max_length=255, description="Organizasyon adı")
-    plan: str = Field(
-        default="free", description="Abonelik planı (free, pro, enterprise)"
-    )
 
 
 class OrganizationResponse(BaseModel):

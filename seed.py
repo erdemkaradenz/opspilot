@@ -11,9 +11,11 @@ import sys
 import uuid
 
 from dotenv import load_dotenv
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from models import Organization  # Kendi model yoluna göre düzelt
+from core.auth import hash_password
+from models import Organization, User
 
 load_dotenv()
 
@@ -31,29 +33,76 @@ if DB_URL.startswith("postgresql://"):
 engine = create_async_engine(DB_URL, echo=False)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
-DEFAULT_ORG_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
+DEFAULT_ORG_NAME = os.environ.get("SEED_ORG_NAME", "Default Organization").strip() or "Default Organization"
+DEFAULT_ORG_ID_ENV = os.environ.get("SEED_ORG_ID", "").strip()
+DEFAULT_ADMIN_EMAIL = os.environ.get("SEED_ADMIN_EMAIL", "admin@opspilot.local")
+# Güvenlik: Varsayılan admin şifresi ASLA kodda hardcode edilmez; env yoksa admin oluşturulmaz.
+DEFAULT_ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "").strip()
 
 
 async def seed():
     try:
         async with AsyncSessionLocal() as session:
-            existing = await session.get(Organization, DEFAULT_ORG_ID)
+            if DEFAULT_ORG_ID_ENV:
+                explicit_org_id = uuid.UUID(DEFAULT_ORG_ID_ENV)
+                existing = await session.get(Organization, explicit_org_id)
+            else:
+                explicit_org_id = None
+                existing = (
+                    await session.execute(
+                        select(Organization).where(Organization.name == DEFAULT_ORG_NAME)
+                    )
+                ).scalar_one_or_none()
+
             if existing:
+                target_org_id = existing.id
                 print(
                     f"[SEED] Varsayılan organizasyon zaten mevcut: {existing.name} ({existing.id})"
                 )
-                return
+            else:
+                target_org_id = explicit_org_id or uuid.uuid4()
+                default_org = Organization(
+                    id=target_org_id,
+                    name=DEFAULT_ORG_NAME,
+                    plan="free",
+                )
+                session.add(default_org)
+                await session.flush()
+                print(
+                    f"[SEED] Varsayılan organizasyon başarıyla oluşturuldu: {default_org.name} ({target_org_id})"
+                )
 
-            default_org = Organization(
-                id=DEFAULT_ORG_ID,
-                name="Default Organization",
-                plan="free",
-            )
-            session.add(default_org)
+            if not DEFAULT_ADMIN_PASSWORD:
+                print(
+                    "[SEED] SEED_ADMIN_PASSWORD tanımlı değil; varsayılan admin oluşturma atlandı."
+                )
+            else:
+                existing_admin = (
+                    await session.execute(
+                        select(User).where(
+                            User.org_id == target_org_id,
+                            User.email == DEFAULT_ADMIN_EMAIL,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_admin:
+                    print(
+                        f"[SEED] Varsayılan admin zaten mevcut: {existing_admin.email}"
+                    )
+                else:
+                    session.add(
+                        User(
+                            org_id=target_org_id,
+                            email=DEFAULT_ADMIN_EMAIL,
+                            password_hash=hash_password(DEFAULT_ADMIN_PASSWORD),
+                            role="Admin",
+                        )
+                    )
+                    print(
+                        f"[SEED] Varsayılan admin oluşturuldu: {DEFAULT_ADMIN_EMAIL}"
+                    )
+
             await session.commit()
-            print(
-                f"[SEED] Varsayılan organizasyon başarıyla oluşturuldu: {default_org.name}"
-            )
 
     except Exception as e:  # noqa: BLE001
         print(f"[SEED HATA] Tohumlama işlemi sırasında kritik bir hata oluştu: {e!s}")
