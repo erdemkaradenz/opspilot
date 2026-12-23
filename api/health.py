@@ -31,7 +31,7 @@ async def readiness(request: Request, db: Annotated[AsyncSession, Depends(get_db
 
     try:
         await db.execute(text("SELECT 1"))
-    except SQLAlchemyError:
+    except (SQLAlchemyError, OSError, TimeoutError):
         checks["database"] = "unavailable"
         return JSONResponse(
             status_code=503, content={"status": "not_ready", "checks": checks}
@@ -42,7 +42,7 @@ async def readiness(request: Request, db: Annotated[AsyncSession, Depends(get_db
         try:
             await redis_client.ping()
             checks["redis"] = "ok"
-        except RedisError:
+        except (RedisError, OSError, TimeoutError):
             checks["redis"] = "degraded"
 
     if ingestion_api.kafka_producer is not None:

@@ -73,7 +73,7 @@ async def enforce_rate_limit(
     if redis is not None:
         try:
             count = int(await redis.eval(_RATE_LIMIT_LUA, 1, key, window_seconds))
-        except RedisError:
+        except (RedisError, OSError, TimeoutError):
             count = None
 
     if count is None:
