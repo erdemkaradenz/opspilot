@@ -642,8 +642,8 @@ resource "azurerm_container_app" "redpanda" {
     container {
       name   = "redpanda"
       image  = "${azurerm_container_registry.acr.login_server}/mirror/redpanda:v24.2.10"
-      cpu    = 0.5
-      memory = "1Gi"
+      cpu    = 1.0
+      memory = "2Gi"
 
       # VNet içinde dahi SIFIR PLAINTEXT: tüm Kafka trafiği TLS 1.2+ + SASL/SCRAM-SHA-256 ile şifreli ve kimlikli.
       # Admin API yalnızca container-içi 127.0.0.1:9644'e bağlı (VNet'ten erişilemez).
@@ -712,17 +712,6 @@ resource "azurerm_container_app" "redpanda" {
         name        = "KAFKA_SASL_PASSWORD"
         secret_name = "kafka-sasl-password"
       }
-
-      volume_mounts {
-        name = "redpanda-volume"
-        path = "/var/lib/redpanda/data"
-      }
-    }
-
-    volume {
-      name         = "redpanda-volume"
-      storage_type = "AzureFile"
-      storage_name = azurerm_container_app_environment_storage.redpanda_mount.name
     }
 
     min_replicas = 1
@@ -740,10 +729,7 @@ resource "azurerm_container_app" "redpanda" {
     }
   }
 
-  depends_on = [
-    azurerm_container_app_environment_storage.redpanda_mount,
-    azurerm_role_assignment.acr_pull,
-  ]
+  depends_on = [azurerm_role_assignment.acr_pull]
 }
 
 # ==========================================

@@ -141,7 +141,8 @@ jobs:
             --name "ca-opspilot-incident-worker" \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
-            --command "python" "-m" "workers.incident_worker" \
+            --set-env-vars "PYTHONPATH=/app" \
+            --command "python" --args "workers/incident_worker.py" \
             --only-show-errors -o none
 
       - name: Deploy AI Worker Container App
@@ -150,7 +151,8 @@ jobs:
             --name "ca-opspilot-ai-worker" \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
-            --command "python" "-m" "workers.ai_worker" \
+            --set-env-vars "PYTHONPATH=/app" \
+            --command "python" --args "workers/ai_worker.py" \
             --only-show-errors -o none
 
       - name: Deploy Notification Adapter Container App
@@ -159,7 +161,8 @@ jobs:
             --name "ca-opspilot-notification-adapter" \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --image "${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
-            --command "python" "-m" "workers.notification_adapter" \
+            --set-env-vars "PYTHONPATH=/app" \
+            --command "python" --args "workers/notification_adapter.py" \
             --only-show-errors -o none
 
       # ── KAPI 4: Gerçek Readiness Probe Doğrulaması (/health/ready) ──
