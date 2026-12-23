@@ -2,11 +2,12 @@
 import hmac
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from aiokafka import AIOKafkaProducer
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from redis import asyncio as aioredis
@@ -17,6 +18,7 @@ import api.health as health_api
 import api.incidents as incidents_api
 import api.ingestion as ingestion_api
 import api.organizations as organizations_api
+import api.runbooks as runbooks_api
 import api.services as services_api
 from core.auth import ADMIN_ROLES, decode_access_token, get_jwt_secret
 from core.observability import (
@@ -202,6 +204,35 @@ async def prometheus_metrics(request: Request):
     )
 
 
+_UI_HTML_PATH = Path(__file__).resolve().parent / "static" / "index.html"
+_UI_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "base-uri 'none'; frame-ancestors 'none'"
+    ),
+}
+
+
+@app.get("/", include_in_schema=False)
+async def root_redirect():
+    return RedirectResponse(url="/ui", status_code=307)
+
+
+@app.get("/ui", include_in_schema=False)
+async def operational_ui():
+    """Sıfır build/npm bağımlılıklı operasyonel yönetim arayüzünü güvenli başlıklarla sunar."""
+    if not _UI_HTML_PATH.is_file():
+        raise HTTPException(status_code=404, detail="UI asset not found")
+    return HTMLResponse(
+        content=_UI_HTML_PATH.read_text(encoding="utf-8"),
+        headers=_UI_SECURITY_HEADERS,
+    )
+
+
 # Rotaları uygulamaya dahil et
 app.include_router(health_api.router)
 app.include_router(auth_api.router)
@@ -209,4 +240,5 @@ app.include_router(services_api.router)
 app.include_router(ingestion_api.router)
 app.include_router(analysis_api.router)
 app.include_router(incidents_api.router)
+app.include_router(runbooks_api.router)
 app.include_router(organizations_api.router)

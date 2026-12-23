@@ -446,7 +446,12 @@ def test_ai_worker_prompt_delimiters_truncation_and_ref_id_filtering(monkeypatch
 
         async def execute(self, _stmt):
             self._calls += 1
-            items = [huge_evidence] if self._calls == 1 else [similar]
+            if self._calls == 1:
+                items = [huge_evidence]
+            elif self._calls == 2:
+                items = [similar]
+            else:
+                items = []
             return types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=lambda: items))
 
         async def commit(self):

@@ -20,10 +20,11 @@ class _FakeScalarResult:
 
 
 class _FakeSession:
-    def __init__(self, incident, evidences=None, similar=None):
+    def __init__(self, incident, evidences=None, similar=None, runbook_chunks=None):
         self._incident = incident
         self._evidences = evidences or []
         self._similar = similar or []
+        self._runbook_chunks = runbook_chunks or []
         self._exec_calls = 0
         self.committed = False
 
@@ -38,9 +39,11 @@ class _FakeSession:
 
     async def execute(self, _stmt):
         self._exec_calls += 1
-        return _FakeScalarResult(
-            self._evidences if self._exec_calls == 1 else self._similar
-        )
+        if self._exec_calls == 1:
+            return _FakeScalarResult(self._evidences)
+        if self._exec_calls == 2:
+            return _FakeScalarResult(self._similar)
+        return _FakeScalarResult(self._runbook_chunks)
 
     async def commit(self):
         self.committed = True
