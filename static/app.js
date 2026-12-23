@@ -42,6 +42,58 @@
     }
   }
 
+  function clearTenantDomState() {
+    selectedIncidentId = null;
+    incidents = [];
+    runbooks = [];
+    updateKpis();
+
+    clearChildren(document.getElementById("incidentsBody"));
+    clearChildren(document.getElementById("runbooksBody"));
+    clearChildren(document.getElementById("lifecycleButtons"));
+    clearChildren(document.getElementById("rcaContainer"));
+    clearChildren(document.getElementById("evidencesContainer"));
+
+    document.getElementById("detailFingerprint").textContent = "";
+    document.getElementById("detailIds").textContent = "";
+    document.getElementById("detailContent").classList.add("hidden");
+    document.getElementById("detailPlaceholder").classList.remove("hidden");
+    document.getElementById("incidentsEmpty").classList.add("hidden");
+    document.getElementById("runbooksEmpty").classList.add("hidden");
+
+    document.getElementById("navIncidents").classList.add("active");
+    document.getElementById("navRunbooks").classList.remove("active");
+    document.getElementById("viewIncidents").classList.remove("hidden");
+    document.getElementById("viewRunbooks").classList.add("hidden");
+
+    document.getElementById("loginForm").reset();
+    document.getElementById("registerForm").reset();
+    document.getElementById("runbookMdForm").reset();
+    document.getElementById("runbookPdfForm").reset();
+  }
+
+  async function pollForRca(incidentId, maxAttempts, intervalMs) {
+    const tries = maxAttempts || 10;
+    const wait = intervalMs || 2000;
+    for (let i = 0; i < tries; i++) {
+      await new Promise((r) => setTimeout(r, wait));
+      if (!session || selectedIncidentId !== incidentId) return;
+      try {
+        const detail = await apiFetch(
+          "/incidents/" + encodeURIComponent(incidentId)
+        );
+        if (detail.ai_rca_summary) {
+          renderIncidentDetail(detail);
+          await loadIncidents();
+          setBanner("AI Kök Neden Raporu (Gemini + Runbook RAG) hazır!", "ok");
+          return;
+        }
+      } catch (_e) {
+        return;
+      }
+    }
+  }
+
   function updateKpis() {
     const openCount = incidents.filter(
       (i) => i.status !== "resolved" && i.status !== "closed"
@@ -176,6 +228,7 @@
     } catch (err) {
       if (err.status === 401) {
         saveSession(null);
+        clearTenantDomState();
         renderAuthState();
       }
       setBanner("Olaylar yüklenemedi: " + err.message, "err");
@@ -478,10 +531,10 @@
           method: "POST",
         });
         setBanner(
-          "Demo hazır! 5 duplicate olay 1 Incident altında birleştirildi ve AI RCA (Runbook RAG) başlatıldı.",
+          "Demo hazır! 5 duplicate olay 1 Incident altında birleştirildi; Gemini AI RCA yanıtı bekleniyor...",
           "ok"
         );
-        setTimeout(() => selectIncident(found.id), 4500);
+        pollForRca(found.id, 10, 2000);
       } catch (err) {
         setBanner("Incident oluştu, AI RCA tetikleme uyarısı: " + err.message, "");
       }
@@ -521,6 +574,7 @@
         method: "POST",
         body: JSON.stringify(body),
       });
+      clearTenantDomState();
       saveSession(data);
       setBanner("Oturum açıldı.", "ok");
       renderAuthState();
@@ -541,6 +595,7 @@
           password: document.getElementById("regPassword").value,
         }),
       });
+      clearTenantDomState();
       saveSession(data);
       setBanner("Yeni kiracı oluşturuldu ve Owner oturumu açıldı.", "ok");
       renderAuthState();
@@ -551,10 +606,12 @@
 
   document.getElementById("btnLogout").addEventListener("click", () => {
     saveSession(null);
-    selectedIncidentId = null;
-    incidents = [];
-    runbooks = [];
-    setBanner("Oturum kapatıldı.", "");
+    clearTenantDomState();
+    document.getElementById("tabLogin").classList.add("active");
+    document.getElementById("tabRegister").classList.remove("active");
+    document.getElementById("loginForm").classList.remove("hidden");
+    document.getElementById("registerForm").classList.add("hidden");
+    setBanner("Oturum kapatıldı ve ekran verileri temizlendi.", "");
     renderAuthState();
   });
 
@@ -565,13 +622,14 @@
 
   document.getElementById("btnAnalyze").addEventListener("click", async () => {
     if (!selectedIncidentId) return;
+    const targetId = selectedIncidentId;
     try {
       await apiFetch(
-        "/incidents/" + encodeURIComponent(selectedIncidentId) + "/analyze?force=false",
+        "/incidents/" + encodeURIComponent(targetId) + "/analyze?force=false",
         { method: "POST" }
       );
-      setBanner("AI RCA işi kuyruğa alındı (Event Hubs -> ai-worker).", "ok");
-      setTimeout(() => selectIncident(selectedIncidentId), 4000);
+      setBanner("AI RCA işi kuyruğa alındı (Event Hubs -> ai-worker), sonuç bekleniyor...", "ok");
+      pollForRca(targetId, 10, 2000);
     } catch (err) {
       setBanner("AI RCA tetiklenemedi: " + err.message, "err");
     }

@@ -43,7 +43,7 @@ SERVICE_NAME = "opspilot-ai-worker"
 tracer = setup_tracing(SERVICE_NAME)
 
 KAFKA_BROKER = os.environ.get("KAFKA_BROKER_URL", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 ASYNC_DB_URL = os.environ.get("DATABASE_URL", "").replace(
     "postgresql://", "postgresql+asyncpg://"
 )

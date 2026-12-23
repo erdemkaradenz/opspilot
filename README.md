@@ -21,7 +21,7 @@ flowchart LR
 
     IW -->|TLS 1.3| PG
     AW -->|TLS 1.3| PG
-    AW -->|HTTPS Structured JSON| Gemini["Gemini API\n(gemini-2.5-flash + embedding-001)"]
+    AW -->|HTTPS Structured JSON| Gemini["Gemini API\n(gemini-3.5-flash-lite + embedding-001)"]
     AW -->|SASL_SSL + HMAC| EH
     NW -->|HTTPS + X-Webhook-Secret| N8N["opspilot-n8n\n(VNet Internal · Isolated n8n_db)"]
 ```
@@ -61,7 +61,7 @@ Measured directly against the live Azure Container Apps environment (`run_tag: 5
 | **Azure Container Apps (7 apps + 1 job)** | Consumption plan; scale-to-zero API, KEDA workers, VNet PG/Redis/n8n | ~\$18.00 – \$28.00 |
 | **Azure Container Registry (Basic)** | Private image registry + `pgvector:pg16` mirror | ~\$5.00 |
 | **Azure Storage & Log Analytics** | Terraform state + PG backup Azure Files + Container Apps logs | ~\$2.00 – \$4.00 |
-| **Gemini API (`gemini-2.5-flash`)** | Free / pay-as-you-go token tier | \$0.00 – \$2.00 |
+| **Gemini API (`gemini-3.5-flash-lite`)** | Free / pay-as-you-go token tier | \$0.00 – \$2.00 |
 | **Total (Active Dev/Demo Environment)** | | **~\$47 – \$61 / month** |
 
 > **FinOps Note:** `terraform destroy` tears down compute and Event Hubs cleanly when demoing is paused; re-provisioning is fully automated via `terraform apply` + GitHub Actions CI/CD.

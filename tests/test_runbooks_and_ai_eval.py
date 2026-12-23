@@ -569,4 +569,7 @@ def test_operational_ui_serves_html_with_security_headers_and_no_innerhtml():
     # XSS & sıkı CSP hijyeni: innerHTML ve inline .style. manipülasyonu yasak
     assert "innerHTML" not in js_resp.text
     assert ".style." not in js_resp.text
+    # Çıkışta istemci tarafı cross-tenant DOM/form sızıntısı önlenmeli
+    assert "clearTenantDomState" in js_resp.text
+    assert ".reset()" in js_resp.text
 

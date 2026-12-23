@@ -231,7 +231,7 @@ variable "gemini_api_key" {
 
 variable "gemini_model" {
   type    = string
-  default = "gemini-2.5-flash"
+  default = "gemini-3.5-flash-lite"
 }
 
 variable "otlp_endpoint" {
