@@ -4,242 +4,173 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OpsPilot — Operasyon &amp; AI RCA Konsolu</title>
-  <style>
-    :root {
-      --bg: #0b1120;
-      --panel: #111827;
-      --panel-alt: #1e293b;
-      --border: #334155;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-dark: #0284c7;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 20px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
-    .brand span { color: var(--accent); }
-    .health-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.82rem; }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      font-family: var(--mono);
-    }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-    .dot.ok { background: var(--ok); }
-    .dot.err { background: var(--err); }
-    .dot.warn { background: var(--warn); }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    main { max-width: 1280px; margin: 20px auto; padding: 0 16px 40px; }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px;
-      margin-bottom: 16px;
-    }
-    h2 { margin: 0 0 12px; font-size: 1.05rem; }
-    h3 { margin: 12px 0 8px; font-size: 0.95rem; color: var(--accent); }
-    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
-    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
-    input, textarea, select {
-      width: 100%;
-      padding: 9px 11px;
-      border-radius: 7px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font-size: 0.9rem;
-      margin-bottom: 10px;
-    }
-    textarea { font-family: var(--mono); min-height: 92px; resize: vertical; }
-    button {
-      cursor: pointer;
-      padding: 8px 14px;
-      border-radius: 7px;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
-      color: var(--text);
-      font-weight: 600;
-      font-size: 0.86rem;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: var(--accent-dark); border-color: var(--accent); color: #fff; }
-    button.danger { background: #7f1d1d; border-color: var(--err); color: #fff; }
-    button.warn { background: #78350f; border-color: var(--warn); color: #fff; }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .muted { color: var(--muted); font-size: 0.85rem; }
-    .banner {
-      padding: 10px 12px;
-      border-radius: 8px;
-      background: var(--panel-alt);
-      border-left: 4px solid var(--accent);
-      margin-bottom: 14px;
-      font-size: 0.88rem;
-      white-space: pre-wrap;
-    }
-    .banner.err { border-left-color: var(--err); }
-    .banner.ok { border-left-color: var(--ok); }
-    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    tr.clickable { cursor: pointer; }
-    tr.clickable:hover { background: var(--panel-alt); }
-    tr.selected { background: #172554; }
-    .badge {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 5px;
-      font-size: 0.76rem;
-      font-family: var(--mono);
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-    }
-    .badge.sev1 { border-color: var(--err); color: #fca5a5; }
-    .badge.sev2 { border-color: var(--warn); color: #fcd34d; }
-    .badge.ok { border-color: var(--ok); color: #86efac; }
-    pre {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 10px;
-      overflow-x: auto;
-      font-size: 0.8rem;
-      font-family: var(--mono);
-      margin: 6px 0;
-    }
-    .hidden { display: none; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tabs button.active { background: var(--accent-dark); border-color: var(--accent); }
-    ol.steps { padding-left: 20px; margin: 6px 0; }
-    ol.steps li { margin-bottom: 4px; }
-  </style>
+  <link rel="stylesheet" href="/ui/styles.css">
 </head>
 <body>
-  <header>
-    <div class="brand">OpsPilot <span>SRE Console</span></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">OP</span>
+      <span>OpsPilot <span class="brand-sub">SRE Console</span></span>
+    </div>
     <div class="health-bar" id="healthBar">
-      <span class="pill"><span class="dot" id="dotDb"></span>Postgres</span>
-      <span class="pill"><span class="dot" id="dotRedis"></span>Redis</span>
+      <span class="pill"><span class="dot" id="dotDb"></span>Postgres TLS</span>
+      <span class="pill"><span class="dot" id="dotRedis"></span>Redis TLS</span>
       <span class="pill"><span class="dot" id="dotKafka"></span>Event Hubs</span>
-      <a class="pill" href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
     </div>
   </header>
 
-  <main>
+  <main class="container">
     <div id="statusBanner" class="banner hidden"></div>
 
     <!-- AUTH VIEW -->
-    <section id="authSection" class="card" style="max-width: 480px; margin: 32px auto;">
-      <div class="tabs">
-        <button id="tabLogin" class="active" type="button">Giriş Yap</button>
-        <button id="tabRegister" type="button">Yeni Kiracı (Demo)</button>
+    <section id="authSection" class="auth-layout">
+      <div class="hero-panel">
+        <div>
+          <span class="hero-eyebrow">Multi-Tenant B2B SRE Platform</span>
+          <h1 class="hero-title">Olay fırtınalarını saniyeler içinde kök nedene dönüştürün.</h1>
+          <p class="hero-desc">
+            OpsPilot; Azure Event Hubs üzerinden akan hataları tekilleştirir, kiracınıza ait
+            geçmiş olaylar ve Markdown/PDF runbook'lar üzerinde pgvector RAG çalıştırır ve
+            yapılandırılmış Gemini AI RCA üretir.
+          </p>
+          <ul class="feature-list">
+            <li class="feature-item">
+              <strong>3 Katmanlı Kiracı İzolasyonu</strong>
+              <span>Fail-closed HS256 JWT, SQLAlchemy ContextVar filtresi ve RBAC rolleri.</span>
+            </li>
+            <li class="feature-item">
+              <strong>Kayıpsız Deduplication &amp; DLQ</strong>
+              <span>SAVEPOINT kurtarma, manuel Kafka commit ve KEDA otomatik ölçekleme.</span>
+            </li>
+            <li class="feature-item">
+              <strong>Runbook &amp; Olay Destekli AI RCA</strong>
+              <span>Prompt-injection kalkanlı pgvector RAG ve allowlist UUID referans doğrulaması.</span>
+            </li>
+          </ul>
+        </div>
+        <div class="security-footnote">
+          Zero-Plaintext VNet · Strict CSP (No unsafe-inline) · Session-Scoped Auth
+        </div>
       </div>
 
-      <form id="loginForm">
-        <h2>Kiracı Oturumu Aç</h2>
-        <label class="muted">E-posta</label>
-        <input id="loginEmail" type="email" required placeholder="sre@firma.io">
-        <label class="muted">Şifre</label>
-        <input id="loginPassword" type="password" required placeholder="********">
-        <label class="muted">Organizasyon UUID (isteğe bağlı)</label>
-        <input id="loginOrgId" type="text" placeholder="Çoklu kiracı çakışmasında doldurun">
-        <button class="primary" type="submit">Giriş Yap</button>
-      </form>
+      <div class="card auth-card">
+        <div class="tabs">
+          <button id="tabLogin" class="tab-btn active" type="button">Giriş Yap</button>
+          <button id="tabRegister" class="tab-btn" type="button">Yeni Kiracı (Demo)</button>
+        </div>
 
-      <form id="registerForm" class="hidden">
-        <h2>Yeni Kiracı &amp; Owner Oluştur</h2>
-        <label class="muted">Organizasyon Adı</label>
-        <input id="regOrgName" type="text" required placeholder="Acme Payments SRE">
-        <label class="muted">E-posta</label>
-        <input id="regEmail" type="email" required placeholder="owner@acme.io">
-        <label class="muted">Şifre (en az 8 karakter)</label>
-        <input id="regPassword" type="password" required minlength="8" placeholder="En az 8 karakter">
-        <button class="primary" type="submit">Kiracı Oluştur &amp; Başla</button>
-      </form>
+        <form id="loginForm">
+          <h2>Mevcut Hesapla Giriş</h2>
+          <p class="form-hint">
+            Daha önce oluşturduğunuz bir kiracı hesabıyla veya organizasyon yöneticinizin eklediği
+            kullanıcıyla oturum açmak için kullanın.
+          </p>
+          <label class="field-label" for="loginEmail">E-posta</label>
+          <input id="loginEmail" type="email" required autocomplete="username" placeholder="sre@firma.io">
+          <label class="field-label" for="loginPassword">Şifre</label>
+          <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="••••••••">
+          <label class="field-label" for="loginOrgId">Organizasyon UUID (isteğe bağlı)</label>
+          <input id="loginOrgId" type="text" placeholder="Yalnızca aynı e-posta birden fazla kiracıdaysa">
+          <button class="btn btn-primary btn-full" type="submit">Giriş Yap</button>
+        </form>
+
+        <form id="registerForm" class="hidden">
+          <h2>Yeni Kiracı &amp; Owner Oluştur</h2>
+          <p class="form-hint">
+            Sıfırdan yepyeni, tamamen izole bir şirket alanı (Tenant) ve ilk Owner kullanıcısını
+            oluşturur. İlk kez denemek veya çoklu kiracı izolasyonunu test etmek için idealdir.
+          </p>
+          <label class="field-label" for="regOrgName">Organizasyon Adı</label>
+          <input id="regOrgName" type="text" required placeholder="Acme Payments SRE">
+          <label class="field-label" for="regEmail">E-posta</label>
+          <input id="regEmail" type="email" required autocomplete="email" placeholder="owner@acme.io">
+          <label class="field-label" for="regPassword">Şifre (en az 8 karakter)</label>
+          <input id="regPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="En az 8 karakter">
+          <button class="btn btn-primary btn-full" type="submit">Kiracı Oluştur &amp; Başla</button>
+        </form>
+      </div>
     </section>
 
     <!-- DASHBOARD VIEW -->
     <section id="appSection" class="hidden">
-      <div class="card">
-        <div class="row" style="justify-content: space-between;">
-          <div>
-            <strong id="sessionSummary"></strong>
-            <div class="muted" id="tenantMeta"></div>
-          </div>
-          <div class="row">
-            <button id="btnSimulate" class="warn" type="button">Simulate Bad Deployment (5-Event Burst + RAG)</button>
-            <button id="btnRefresh" type="button">Yenile</button>
-            <button id="btnLogout" class="danger" type="button">Çıkış</button>
-          </div>
+      <div class="card toolbar">
+        <div>
+          <div class="session-title" id="sessionSummary"></div>
+          <div class="muted mono" id="tenantMeta"></div>
+        </div>
+        <div class="row">
+          <button id="btnSimulate" class="btn btn-warn" type="button">
+            Simulate Bad Deployment (5-Event Burst + RAG)
+          </button>
+          <button id="btnRefresh" class="btn" type="button">Yenile</button>
+          <button id="btnLogout" class="btn btn-danger" type="button">Çıkış</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Toplam Olay</div>
+          <div class="kpi-value" id="kpiTotalIncidents">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Aktif / Açık Olay</div>
+          <div class="kpi-value" id="kpiOpenIncidents">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">AI RCA Tamamlanan</div>
+          <div class="kpi-value" id="kpiRcaReady">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">İndekslenmiş Runbook</div>
+          <div class="kpi-value" id="kpiRunbooks">0</div>
         </div>
       </div>
 
       <div class="tabs">
-        <button id="navIncidents" class="active" type="button">Olaylar (Incidents)</button>
-        <button id="navRunbooks" type="button">Runbook Bilgi Tabanı (RAG)</button>
+        <button id="navIncidents" class="tab-btn active" type="button">Olaylar (Incidents)</button>
+        <button id="navRunbooks" class="tab-btn" type="button">Runbook Bilgi Tabanı (RAG)</button>
       </div>
 
       <!-- INCIDENTS TAB -->
       <div id="viewIncidents" class="grid-2">
         <div class="card">
           <h2>Kiracı Olayları</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Fingerprint</th>
-                <th>Seviye</th>
-                <th>Durum</th>
-                <th>AI RCA</th>
-              </tr>
-            </thead>
-            <tbody id="incidentsBody"></tbody>
-          </table>
-          <p id="incidentsEmpty" class="muted hidden">Henüz olay yok. Yukarıdan "Simulate Bad Deployment" ile canlı demo başlatabilirsiniz.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fingerprint</th>
+                  <th>Seviye</th>
+                  <th>Durum</th>
+                  <th>AI RCA</th>
+                </tr>
+              </thead>
+              <tbody id="incidentsBody"></tbody>
+            </table>
+          </div>
+          <div id="incidentsEmpty" class="empty-state hidden">
+            Henüz olay yok. Yukarıdan "Simulate Bad Deployment" ile canlı 5-olaylı demo başlatabilirsiniz.
+          </div>
         </div>
 
         <div class="card">
           <h2>Olay Detayı &amp; AI Kök Neden Analizi</h2>
-          <div id="detailPlaceholder" class="muted">İncelemek için soldan bir olay seçin.</div>
+          <div id="detailPlaceholder" class="empty-state">
+            Kanıtları ve AI RCA raporunu incelemek için soldan bir olay seçin.
+          </div>
           <div id="detailContent" class="hidden">
-            <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <div class="detail-header">
               <div>
                 <strong id="detailFingerprint"></strong>
-                <div class="muted" id="detailIds"></div>
+                <div class="muted mono" id="detailIds"></div>
               </div>
-              <button id="btnAnalyze" class="primary" type="button">AI RCA Başlat</button>
+              <button id="btnAnalyze" class="btn btn-primary btn-sm" type="button">AI RCA Başlat</button>
             </div>
 
-            <div class="row" id="lifecycleButtons" style="margin-bottom: 12px;"></div>
+            <div class="row lifecycle-row" id="lifecycleButtons"></div>
 
             <h3>AI Kök Neden Raporu (Gemini + pgvector RAG)</h3>
-            <div id="rcaContainer" class="muted">Henüz AI RCA üretilmedi.</div>
+            <div id="rcaContainer"></div>
 
             <h3>Kanıtlar (Evidences)</h3>
             <div id="evidencesContainer"></div>
@@ -252,612 +183,48 @@
         <div class="card">
           <h2>Yeni Runbook Ekle (Markdown / Metin)</h2>
           <form id="runbookMdForm">
-            <label class="muted">Başlık</label>
+            <label class="field-label" for="rbTitle">Başlık</label>
             <input id="rbTitle" type="text" required placeholder="PostgreSQL Connection Pool Exhaustion">
-            <label class="muted">İçerik (otomatik parçalama + 768-dim embedding)</label>
+            <label class="field-label" for="rbContent">İçerik (otomatik parçalama + 768-dim vektör)</label>
             <textarea id="rbContent" required placeholder="# Semptomlar&#10;QueuePool timeout...&#10;&#10;# Çözüm&#10;1. pg_stat_activity kontrol et"></textarea>
-            <button class="primary" type="submit">Markdown Runbook Yükle</button>
+            <button class="btn btn-primary" type="submit">Markdown Runbook Yükle</button>
           </form>
 
-          <hr style="border-color: var(--border); margin: 18px 0;">
+          <hr class="divider">
 
           <h2>PDF Runbook Yükle (Maks. 512 KB, 30 Sayfa)</h2>
           <form id="runbookPdfForm">
-            <label class="muted">Başlık</label>
+            <label class="field-label" for="rbPdfTitle">Başlık</label>
             <input id="rbPdfTitle" type="text" required placeholder="Redis TLS Rotation Guide">
-            <label class="muted">PDF Dosyası</label>
+            <label class="field-label" for="rbPdfFile">PDF Dosyası</label>
             <input id="rbPdfFile" type="file" accept="application/pdf" required>
-            <button class="primary" type="submit">PDF Ayrıştır &amp; İndeksle</button>
+            <button class="btn btn-primary" type="submit">PDF Ayrıştır &amp; İndeksle</button>
           </form>
         </div>
 
         <div class="card">
           <h2>İndekslenmiş Runbook'lar</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Başlık</th>
-                <th>Tip</th>
-                <th>Parça</th>
-                <th>İşlem</th>
-              </tr>
-            </thead>
-            <tbody id="runbooksBody"></tbody>
-          </table>
-          <p id="runbooksEmpty" class="muted hidden">Henüz runbook eklenmedi.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Başlık</th>
+                  <th>Tip</th>
+                  <th>Parça</th>
+                  <th>İşlem</th>
+                </tr>
+              </thead>
+              <tbody id="runbooksBody"></tbody>
+            </table>
+          </div>
+          <div id="runbooksEmpty" class="empty-state hidden">
+            Henüz runbook eklenmedi. Soldan Markdown veya PDF yükleyebilirsiniz.
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <script>
-    (function () {
-      "use strict";
-
-      const SESSION_KEY = "opspilot_session_v1";
-      let session = loadSession();
-      let incidents = [];
-      let selectedIncidentId = null;
-
-      function loadSession() {
-        try {
-          const raw = sessionStorage.getItem(SESSION_KEY);
-          return raw ? JSON.parse(raw) : null;
-        } catch (_e) {
-          return null;
-        }
-      }
-
-      function saveSession(data) {
-        session = data;
-        if (data) {
-          sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
-        } else {
-          sessionStorage.removeItem(SESSION_KEY);
-        }
-      }
-
-      function setBanner(message, tone) {
-        const el = document.getElementById("statusBanner");
-        if (!message) {
-          el.classList.add("hidden");
-          el.textContent = "";
-          return;
-        }
-        el.textContent = message;
-        el.className = "banner" + (tone ? " " + tone : "");
-      }
-
-      function clearChildren(node) {
-        while (node.firstChild) {
-          node.removeChild(node.firstChild);
-        }
-      }
-
-      async function apiFetch(path, options) {
-        const opts = Object.assign({ method: "GET", headers: {} }, options || {});
-        if (session && session.access_token) {
-          opts.headers["Authorization"] = "Bearer " + session.access_token;
-        }
-        if (opts.body && !opts.headers["Content-Type"]) {
-          opts.headers["Content-Type"] = "application/json";
-        }
-        const resp = await fetch(path, opts);
-        let data = null;
-        const ct = resp.headers.get("content-type") || "";
-        if (ct.includes("application/json")) {
-          data = await resp.json();
-        } else if (resp.status !== 204) {
-          data = await resp.text();
-        }
-        if (!resp.ok) {
-          const detail = data && data.detail ? String(data.detail) : ("HTTP " + resp.status);
-          const err = new Error(detail);
-          err.status = resp.status;
-          throw err;
-        }
-        return data;
-      }
-
-      async function refreshHealth() {
-        const setDot = (id, state) => {
-          const dot = document.getElementById(id);
-          dot.className = "dot " + (state === "ok" ? "ok" : "err");
-        };
-        try {
-          const resp = await fetch("/health/ready");
-          const data = await resp.json();
-          const checks = (data && data.checks) || {};
-          setDot("dotDb", checks.database);
-          setDot("dotRedis", checks.redis);
-          setDot("dotKafka", checks.kafka);
-        } catch (_e) {
-          setDot("dotDb", "err");
-          setDot("dotRedis", "err");
-          setDot("dotKafka", "err");
-        }
-      }
-
-      function renderAuthState() {
-        const authSec = document.getElementById("authSection");
-        const appSec = document.getElementById("appSection");
-        if (!session) {
-          authSec.classList.remove("hidden");
-          appSec.classList.add("hidden");
-          return;
-        }
-        authSec.classList.add("hidden");
-        appSec.classList.remove("hidden");
-        document.getElementById("sessionSummary").textContent =
-          "Rol: " + session.role + " | Kullanıcı: " + session.user_id;
-        document.getElementById("tenantMeta").textContent =
-          "Tenant (org_id): " + session.org_id;
-        refreshAll();
-      }
-
-      async function refreshAll() {
-        await Promise.all([loadIncidents(), loadRunbooks(), refreshHealth()]);
-      }
-
-      async function loadIncidents() {
-        if (!session) return;
-        try {
-          incidents = await apiFetch("/incidents?limit=50");
-          const tbody = document.getElementById("incidentsBody");
-          clearChildren(tbody);
-          const empty = document.getElementById("incidentsEmpty");
-          if (!incidents.length) {
-            empty.classList.remove("hidden");
-            return;
-          }
-          empty.classList.add("hidden");
-
-          incidents.forEach((inc) => {
-            const tr = document.createElement("tr");
-            tr.className = "clickable" + (inc.id === selectedIncidentId ? " selected" : "");
-            tr.addEventListener("click", () => selectIncident(inc.id));
-
-            const tdFp = document.createElement("td");
-            tdFp.textContent = inc.fingerprint;
-
-            const tdSev = document.createElement("td");
-            const sevBadge = document.createElement("span");
-            sevBadge.className = "badge " + (inc.severity === "SEV-1" ? "sev1" : "sev2");
-            sevBadge.textContent = inc.severity;
-            tdSev.appendChild(sevBadge);
-
-            const tdStatus = document.createElement("td");
-            const stBadge = document.createElement("span");
-            stBadge.className = "badge";
-            stBadge.textContent = inc.status;
-            tdStatus.appendChild(stBadge);
-
-            const tdRca = document.createElement("td");
-            const rcaBadge = document.createElement("span");
-            rcaBadge.className = "badge" + (inc.ai_rca_summary ? " ok" : "");
-            rcaBadge.textContent = inc.ai_rca_summary ? "Hazır" : "Bekliyor";
-            tdRca.appendChild(rcaBadge);
-
-            tr.appendChild(tdFp);
-            tr.appendChild(tdSev);
-            tr.appendChild(tdStatus);
-            tr.appendChild(tdRca);
-            tbody.appendChild(tr);
-          });
-        } catch (err) {
-          if (err.status === 401) {
-            saveSession(null);
-            renderAuthState();
-          }
-          setBanner("Olaylar yüklenemedi: " + err.message, "err");
-        }
-      }
-
-      async function selectIncident(incidentId) {
-        selectedIncidentId = incidentId;
-        document.getElementById("detailPlaceholder").classList.add("hidden");
-        document.getElementById("detailContent").classList.remove("hidden");
-        try {
-          const detail = await apiFetch("/incidents/" + encodeURIComponent(incidentId));
-          renderIncidentDetail(detail);
-          loadIncidents();
-        } catch (err) {
-          setBanner("Olay detayı alınamadı: " + err.message, "err");
-        }
-      }
-
-      function renderIncidentDetail(detail) {
-        document.getElementById("detailFingerprint").textContent =
-          detail.fingerprint + " (" + detail.severity + " / " + detail.status + ")";
-        document.getElementById("detailIds").textContent =
-          "ID: " + detail.id + " | Kanıt Sayısı: " + detail.evidences.length;
-
-        const lifeBox = document.getElementById("lifecycleButtons");
-        clearChildren(lifeBox);
-        const transitions = {
-          open: ["investigating", "mitigated", "resolved", "closed"],
-          investigating: ["mitigated", "resolved", "closed"],
-          mitigated: ["investigating", "resolved", "closed"],
-          resolved: ["closed", "investigating"],
-          closed: []
-        };
-        (transitions[detail.status] || []).forEach((nextStatus) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.textContent = "-> " + nextStatus;
-          btn.addEventListener("click", async () => {
-            try {
-              await apiFetch("/incidents/" + encodeURIComponent(detail.id), {
-                method: "PATCH",
-                body: JSON.stringify({ status: nextStatus })
-              });
-              setBanner("Olay durumu güncellendi: " + nextStatus, "ok");
-              await selectIncident(detail.id);
-            } catch (err) {
-              setBanner("Durum geçişi başarısız: " + err.message, "err");
-            }
-          });
-          lifeBox.appendChild(btn);
-        });
-
-        const rcaBox = document.getElementById("rcaContainer");
-        clearChildren(rcaBox);
-        if (!detail.ai_rca_summary) {
-          const p = document.createElement("p");
-          p.className = "muted";
-          p.textContent = "Henüz AI RCA üretilmedi. 'AI RCA Başlat' butonuna basın.";
-          rcaBox.appendChild(p);
-        } else {
-          try {
-            const parsed = JSON.parse(detail.ai_rca_summary);
-            const causeP = document.createElement("p");
-            const causeLabel = document.createElement("strong");
-            causeLabel.textContent = "Kök Neden: ";
-            causeP.appendChild(causeLabel);
-            causeP.appendChild(document.createTextNode(parsed["kök_neden"] || ""));
-            rcaBox.appendChild(causeP);
-
-            const scoreP = document.createElement("p");
-            scoreP.className = "muted";
-            const pct = Math.round((Number(parsed["güven_skoru"]) || 0) * 100);
-            scoreP.textContent = "Güven Skoru: %" + pct;
-            rcaBox.appendChild(scoreP);
-
-            const ol = document.createElement("ol");
-            ol.className = "steps";
-            (parsed["çözüm_adımları"] || []).forEach((step) => {
-              const li = document.createElement("li");
-              li.textContent = String(step);
-              ol.appendChild(li);
-            });
-            rcaBox.appendChild(ol);
-
-            const rbRefs = parsed["referans_runbook_idleri"] || [];
-            if (rbRefs.length) {
-              const refP = document.createElement("p");
-              refP.className = "muted";
-              refP.textContent = "Referans Runbook UUID'leri: " + rbRefs.join(", ");
-              rcaBox.appendChild(refP);
-            }
-            const incRefs = parsed["referans_olay_idleri"] || [];
-            if (incRefs.length) {
-              const incRefP = document.createElement("p");
-              incRefP.className = "muted";
-              incRefP.textContent = "Referans Geçmiş Olaylar: " + incRefs.join(", ");
-              rcaBox.appendChild(incRefP);
-            }
-          } catch (_e) {
-            const pre = document.createElement("pre");
-            pre.textContent = detail.ai_rca_summary;
-            rcaBox.appendChild(pre);
-          }
-        }
-
-        const evBox = document.getElementById("evidencesContainer");
-        clearChildren(evBox);
-        detail.evidences.forEach((ev, idx) => {
-          const pre = document.createElement("pre");
-          pre.textContent =
-            "#" + (idx + 1) + " [" + ev.source_type + "] " + JSON.stringify(ev.content, null, 2);
-          evBox.appendChild(pre);
-        });
-      }
-
-      async function loadRunbooks() {
-        if (!session) return;
-        try {
-          const list = await apiFetch("/runbooks?limit=50");
-          const tbody = document.getElementById("runbooksBody");
-          clearChildren(tbody);
-          const empty = document.getElementById("runbooksEmpty");
-          if (!list.length) {
-            empty.classList.remove("hidden");
-            return;
-          }
-          empty.classList.add("hidden");
-
-          list.forEach((rb) => {
-            const tr = document.createElement("tr");
-            const tdTitle = document.createElement("td");
-            tdTitle.textContent = rb.title;
-
-            const tdType = document.createElement("td");
-            const b = document.createElement("span");
-            b.className = "badge";
-            b.textContent = rb.source_type;
-            tdType.appendChild(b);
-
-            const tdChunks = document.createElement("td");
-            tdChunks.textContent = String(rb.chunk_count);
-
-            const tdAct = document.createElement("td");
-            const delBtn = document.createElement("button");
-            delBtn.type = "button";
-            delBtn.className = "danger";
-            delBtn.textContent = "Sil";
-            delBtn.addEventListener("click", async () => {
-              try {
-                await apiFetch("/runbooks/" + encodeURIComponent(rb.id), { method: "DELETE" });
-                setBanner("Runbook silindi: " + rb.title, "ok");
-                await loadRunbooks();
-              } catch (err) {
-                setBanner("Runbook silinemedi: " + err.message, "err");
-              }
-            });
-            tdAct.appendChild(delBtn);
-
-            tr.appendChild(tdTitle);
-            tr.appendChild(tdType);
-            tr.appendChild(tdChunks);
-            tr.appendChild(tdAct);
-            tbody.appendChild(tr);
-          });
-        } catch (err) {
-          setBanner("Runbook listesi alınamadı: " + err.message, "err");
-        }
-      }
-
-      async function simulateBadDeployment() {
-        const btn = document.getElementById("btnSimulate");
-        btn.disabled = true;
-        try {
-          setBanner("1/4 Servis hazırlanıyor (checkout-api)...", "");
-          const services = await apiFetch("/services");
-          let svc = services.find((s) => s.name === "checkout-api");
-          if (!svc) {
-            svc = await apiFetch("/services", {
-              method: "POST",
-              body: JSON.stringify({
-                name: "checkout-api",
-                environment: "production",
-                owner: "sre-demo-team"
-              })
-            });
-          }
-
-          setBanner("2/4 PostgreSQL Connection Pool Runbook pgvector'e indeksleniyor...", "");
-          await apiFetch("/runbooks", {
-            method: "POST",
-            body: JSON.stringify({
-              title: "Checkout DB Pool Exhaustion Runbook",
-              source_type: "markdown",
-              service_id: svc.id,
-              content:
-                "# Checkout API DB Pool Exhaustion\n" +
-                "Symptom: QueuePool limit of size 5 overflow 10 reached after release.\n" +
-                "Action 1: Inspect pg_stat_activity for idle in transaction locks.\n" +
-                "Action 2: Roll back checkout-api deployment or raise SQLAlchemy pool_size.\n" +
-                "Action 3: Verify /health/ready latency returns below 200ms."
-            })
-          });
-
-          const tag = Math.random().toString(36).slice(2, 8);
-          const fp = "checkout-db-pool-exhausted-" + tag;
-          setBanner("3/4 Event Hubs'a 5 eşzamanlı duplicate hata patlaması gönderiliyor (" + fp + ")...", "");
-
-          const burst = [];
-          for (let i = 1; i <= 5; i++) {
-            burst.push(
-              apiFetch("/telemetry/events", {
-                method: "POST",
-                body: JSON.stringify({
-                  tenant_id: session.org_id,
-                  service_id: svc.id,
-                  type: "ERROR",
-                  fingerprint: fp,
-                  payload: {
-                    release: "v2.14.0-bad",
-                    attempt: i,
-                    error: "QueuePool limit of size 5 overflow 10 reached, connection timed out",
-                    latency_ms: 4800 + i * 110
-                  }
-                })
-              })
-            );
-          }
-          await Promise.all(burst);
-
-          setBanner("4/4 Incident worker deduplication bekleniyor ve AI RCA tetikleniyor...", "");
-          let found = null;
-          for (let tries = 0; tries < 10; tries++) {
-            await new Promise((r) => setTimeout(r, 1200));
-            const list = await apiFetch("/incidents?limit=50");
-            found = list.find((item) => item.fingerprint === fp);
-            if (found) break;
-          }
-
-          await loadRunbooks();
-          if (!found) {
-            setBanner("Olaylar kuyruğa alındı; worker işlediğinde 'Yenile' ile görebilirsiniz.", "ok");
-            return;
-          }
-
-          await selectIncident(found.id);
-          try {
-            await apiFetch("/incidents/" + encodeURIComponent(found.id) + "/analyze", {
-              method: "POST"
-            });
-            setBanner(
-              "Demo hazır! 5 duplicate olay 1 Incident altında birleştirildi ve AI RCA (Runbook RAG) başlatıldı.",
-              "ok"
-            );
-            setTimeout(() => selectIncident(found.id), 4500);
-          } catch (err) {
-            setBanner("Incident oluştu, AI RCA tetikleme uyarısı: " + err.message, "");
-          }
-        } catch (err) {
-          setBanner("Demo simülasyonu başarısız: " + err.message, "err");
-        } finally {
-          btn.disabled = false;
-        }
-      }
-
-      // Event listeners
-      document.getElementById("tabLogin").addEventListener("click", () => {
-        document.getElementById("tabLogin").classList.add("active");
-        document.getElementById("tabRegister").classList.remove("active");
-        document.getElementById("loginForm").classList.remove("hidden");
-        document.getElementById("registerForm").classList.add("hidden");
-      });
-
-      document.getElementById("tabRegister").addEventListener("click", () => {
-        document.getElementById("tabRegister").classList.add("active");
-        document.getElementById("tabLogin").classList.remove("active");
-        document.getElementById("registerForm").classList.remove("hidden");
-        document.getElementById("loginForm").classList.add("hidden");
-      });
-
-      document.getElementById("loginForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        setBanner("", "");
-        const body = {
-          email: document.getElementById("loginEmail").value.trim(),
-          password: document.getElementById("loginPassword").value
-        };
-        const orgId = document.getElementById("loginOrgId").value.trim();
-        if (orgId) body.org_id = orgId;
-        try {
-          const data = await apiFetch("/auth/login", { method: "POST", body: JSON.stringify(body) });
-          saveSession(data);
-          setBanner("Oturum açıldı.", "ok");
-          renderAuthState();
-        } catch (err) {
-          setBanner("Giriş başarısız: " + err.message, "err");
-        }
-      });
-
-      document.getElementById("registerForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        setBanner("", "");
-        try {
-          const data = await apiFetch("/auth/register", {
-            method: "POST",
-            body: JSON.stringify({
-              org_name: document.getElementById("regOrgName").value.trim(),
-              email: document.getElementById("regEmail").value.trim(),
-              password: document.getElementById("regPassword").value
-            })
-          });
-          saveSession(data);
-          setBanner("Yeni kiracı oluşturuldu ve oturum açıldı.", "ok");
-          renderAuthState();
-        } catch (err) {
-          setBanner("Kayıt başarısız: " + err.message, "err");
-        }
-      });
-
-      document.getElementById("btnLogout").addEventListener("click", () => {
-        saveSession(null);
-        selectedIncidentId = null;
-        setBanner("Oturum kapatıldı.", "");
-        renderAuthState();
-      });
-
-      document.getElementById("btnRefresh").addEventListener("click", () => refreshAll());
-      document.getElementById("btnSimulate").addEventListener("click", () => simulateBadDeployment());
-
-      document.getElementById("btnAnalyze").addEventListener("click", async () => {
-        if (!selectedIncidentId) return;
-        try {
-          await apiFetch("/incidents/" + encodeURIComponent(selectedIncidentId) + "/analyze?force=false", {
-            method: "POST"
-          });
-          setBanner("AI RCA işi kuyruğa alındı (Event Hubs -> ai-worker).", "ok");
-          setTimeout(() => selectIncident(selectedIncidentId), 4000);
-        } catch (err) {
-          setBanner("AI RCA tetiklenemedi: " + err.message, "err");
-        }
-      });
-
-      document.getElementById("navIncidents").addEventListener("click", () => {
-        document.getElementById("navIncidents").classList.add("active");
-        document.getElementById("navRunbooks").classList.remove("active");
-        document.getElementById("viewIncidents").classList.remove("hidden");
-        document.getElementById("viewRunbooks").classList.add("hidden");
-      });
-
-      document.getElementById("navRunbooks").addEventListener("click", () => {
-        document.getElementById("navRunbooks").classList.add("active");
-        document.getElementById("navIncidents").classList.remove("active");
-        document.getElementById("viewRunbooks").classList.remove("hidden");
-        document.getElementById("viewIncidents").classList.add("hidden");
-      });
-
-      document.getElementById("runbookMdForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        try {
-          const res = await apiFetch("/runbooks", {
-            method: "POST",
-            body: JSON.stringify({
-              title: document.getElementById("rbTitle").value.trim(),
-              content: document.getElementById("rbContent").value,
-              source_type: "markdown"
-            })
-          });
-          document.getElementById("rbTitle").value = "";
-          document.getElementById("rbContent").value = "";
-          setBanner("Runbook indekslendi (" + res.chunk_count + " parça).", "ok");
-          await loadRunbooks();
-        } catch (err) {
-          setBanner("Runbook yüklenemedi: " + err.message, "err");
-        }
-      });
-
-      document.getElementById("runbookPdfForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const fileInput = document.getElementById("rbPdfFile");
-        const file = fileInput.files && fileInput.files[0];
-        if (!file) return;
-        if (file.size > 524288) {
-          setBanner("PDF dosyası 512 KB sınırını aşıyor.", "err");
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            const raw = String(reader.result || "");
-            const b64 = raw.includes(",") ? raw.split(",")[1] : raw;
-            const res = await apiFetch("/runbooks/pdf", {
-              method: "POST",
-              body: JSON.stringify({
-                title: document.getElementById("rbPdfTitle").value.trim(),
-                pdf_base64: b64
-              })
-            });
-            document.getElementById("rbPdfTitle").value = "";
-            fileInput.value = "";
-            setBanner("PDF Runbook indekslendi (" + res.chunk_count + " parça).", "ok");
-            await loadRunbooks();
-          } catch (err) {
-            setBanner("PDF yüklenemedi: " + err.message, "err");
-          }
-        };
-        reader.readAsDataURL(file);
-      });
-
-      refreshHealth();
-      renderAuthState();
-    })();
-  </script>
+  <script src="/ui/app.js" defer></script>
 </body>
 </html>

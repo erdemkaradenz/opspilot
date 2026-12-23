@@ -534,15 +534,39 @@ def test_operational_ui_serves_html_with_security_headers_and_no_innerhtml():
     assert root.status_code == 307
     assert root.headers["location"] == "/ui"
 
+    # Üretimde Swagger/OpenAPI varsayılan olarak kapalı (fail-closed) olmalı
+    assert _http_request("GET", "/docs").status_code == 404
+    assert _http_request("GET", "/redoc").status_code == 404
+    assert _http_request("GET", "/openapi.json").status_code == 404
+
     resp = _http_request("GET", "/ui")
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["x-frame-options"] == "DENY"
     assert resp.headers["referrer-policy"] == "no-referrer"
-    assert "frame-ancestors 'none'" in resp.headers["content-security-policy"]
+    csp = resp.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in csp
+    assert "script-src 'self'" in csp
+    assert "style-src 'self'" in csp
+    assert "unsafe-inline" not in csp
     assert "OpsPilot" in resp.text
     assert "Simulate Bad Deployment" in resp.text
-    # XSS hijyeni: API verisi DOM'a yalnizca textContent ile basilmali
-    assert "innerHTML" not in resp.text
+    # Giriş ekranında /docs linki veya inline style/script bulunmamalı
+    assert "/docs" not in resp.text
+    assert "<style" not in resp.text
+    assert "style=" not in resp.text
+
+    css_resp = _http_request("GET", "/ui/styles.css")
+    assert css_resp.status_code == 200
+    assert "text/css" in css_resp.headers["content-type"]
+    assert css_resp.headers["x-content-type-options"] == "nosniff"
+
+    js_resp = _http_request("GET", "/ui/app.js")
+    assert js_resp.status_code == 200
+    assert "javascript" in js_resp.headers["content-type"]
+    assert js_resp.headers["x-content-type-options"] == "nosniff"
+    # XSS & sıkı CSP hijyeni: innerHTML ve inline .style. manipülasyonu yasak
+    assert "innerHTML" not in js_resp.text
+    assert ".style." not in js_resp.text
 

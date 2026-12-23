@@ -145,7 +145,19 @@ class _PayloadTooLargeError(Exception):
     pass
 
 
-app = FastAPI(title="OpsPilot Ingestion Gateway", lifespan=lifespan)
+_ENABLE_OPENAPI_DOCS = os.environ.get("ENABLE_OPENAPI_DOCS", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+
+app = FastAPI(
+    title="OpsPilot Ingestion Gateway",
+    lifespan=lifespan,
+    docs_url="/docs" if _ENABLE_OPENAPI_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_OPENAPI_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_OPENAPI_DOCS else None,
+)
 FastAPIInstrumentor.instrument_app(app)
 app.add_middleware(_BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
@@ -204,16 +216,23 @@ async def prometheus_metrics(request: Request):
     )
 
 
-_UI_HTML_PATH = Path(__file__).resolve().parent / "static" / "index.html"
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_UI_HTML_PATH = _STATIC_DIR / "index.html"
+_UI_CSS_PATH = _STATIC_DIR / "styles.css"
+_UI_JS_PATH = _STATIC_DIR / "app.js"
 _UI_SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-        "base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     ),
+}
+_ASSET_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-cache",
 }
 
 
@@ -224,12 +243,34 @@ async def root_redirect():
 
 @app.get("/ui", include_in_schema=False)
 async def operational_ui():
-    """Sıfır build/npm bağımlılıklı operasyonel yönetim arayüzünü güvenli başlıklarla sunar."""
+    """Sıfır build/npm bağımlılıklı operasyonel yönetim arayüzünü sıkı CSP ile sunar."""
     if not _UI_HTML_PATH.is_file():
         raise HTTPException(status_code=404, detail="UI asset not found")
     return HTMLResponse(
         content=_UI_HTML_PATH.read_text(encoding="utf-8"),
         headers=_UI_SECURITY_HEADERS,
+    )
+
+
+@app.get("/ui/styles.css", include_in_schema=False)
+async def operational_ui_css():
+    if not _UI_CSS_PATH.is_file():
+        raise HTTPException(status_code=404, detail="UI stylesheet not found")
+    return Response(
+        content=_UI_CSS_PATH.read_text(encoding="utf-8"),
+        media_type="text/css; charset=utf-8",
+        headers=_ASSET_SECURITY_HEADERS,
+    )
+
+
+@app.get("/ui/app.js", include_in_schema=False)
+async def operational_ui_js():
+    if not _UI_JS_PATH.is_file():
+        raise HTTPException(status_code=404, detail="UI script not found")
+    return Response(
+        content=_UI_JS_PATH.read_text(encoding="utf-8"),
+        media_type="application/javascript; charset=utf-8",
+        headers=_ASSET_SECURITY_HEADERS,
     )
 
 
