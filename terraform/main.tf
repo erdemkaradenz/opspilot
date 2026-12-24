@@ -239,6 +239,12 @@ variable "otlp_endpoint" {
   default = "" # Boş bırakıldığında core/tracing.py temiz no-op çalışır
 }
 
+variable "slack_webhook_url" {
+  type      = string
+  default   = "" # Opsiyonel Slack Incoming Webhook URL (terraform.tfvars içinde tutulur)
+  sensitive = true
+}
+
 locals {
   # Özel karakter içeren şifreler URL-encode edilir; VNet-içi Postgres 16 + pgvector TLS 1.2+ zorunlu
   database_url        = "postgresql+asyncpg://opsadmin:${urlencode(var.db_password)}@opspilot-postgres:5432/opspilot_db?ssl=require"
@@ -674,6 +680,11 @@ resource "azurerm_container_app" "n8n" {
     value = random_password.n8n_encryption_key.result
   }
 
+  secret {
+    name  = "slack-webhook-url"
+    value = var.slack_webhook_url != "" ? var.slack_webhook_url : "disabled"
+  }
+
   template {
     container {
       name   = "n8n"
@@ -681,7 +692,7 @@ resource "azurerm_container_app" "n8n" {
       cpu    = 0.5
       memory = "1Gi"
 
-      # SQLite SMB kilidi yerine izole Postgres n8n_db (TLS 1.3) + otomatik X-Webhook-Secret doğrulamalı webhook akışı
+      # SQLite SMB kilidi yerine izole Postgres n8n_db (TLS 1.3) + X-Webhook-Secret doğrulamalı Slack bildirim akışı
       command = [
         "sh", "-c",
         <<-EOT
@@ -689,7 +700,7 @@ resource "azurerm_container_app" "n8n" {
         cat <<'WF' > /tmp/incident-alert-workflow.json
         [{
           "id": "opspilotIncidentAlert1",
-          "name": "OpsPilot Incident Alert (Authenticated)",
+          "name": "OpsPilot Incident Alert (Authenticated + Slack)",
           "active": true,
           "nodes": [
             {
@@ -703,7 +714,7 @@ resource "azurerm_container_app" "n8n" {
               "name": "Webhook",
               "type": "n8n-nodes-base.webhook",
               "typeVersion": 2,
-              "position": [240, 300],
+              "position": [220, 300],
               "webhookId": "opspilot-incident-alert"
             },
             {
@@ -733,19 +744,66 @@ resource "azurerm_container_app" "n8n" {
               "name": "Verify X-Webhook-Secret",
               "type": "n8n-nodes-base.if",
               "typeVersion": 2,
-              "position": [480, 300]
+              "position": [440, 300]
+            },
+            {
+              "parameters": {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-slack",
+                      "leftValue": "={{ ($env.SLACK_WEBHOOK_URL || '').startsWith('https://hooks.slack.com/services/') }}",
+                      "rightValue": true,
+                      "operator": {
+                        "type": "boolean",
+                        "operation": "true",
+                        "singleValue": true
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "options": {}
+              },
+              "id": "node-slack-if",
+              "name": "Has Slack Webhook",
+              "type": "n8n-nodes-base.if",
+              "typeVersion": 2,
+              "position": [660, 200]
+            },
+            {
+              "parameters": {
+                "method": "POST",
+                "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({ text: ':rotating_light: *OpsPilot AI RCA Raporu* [' + ($json.body.severity || 'INFO') + ']\\n*Incident ID:* `' + ($json.body.incident_id || '-') + '`\\n*Tenant (org_id):* `' + ($json.body.tenant_id || $json.headers['x-tenant-id'] || '-') + '`\\n*Güven Skoru:* %' + Math.round((Number(($json.body.rca_result || {})['güven_skoru']) || 0) * 100) + '\\n\\n*Kök Neden:*\\n' + (($json.body.rca_result || {})['kök_neden'] || 'Belirtilmedi') + '\\n\\n*Çözüm Adımları:*\\n' + ((($json.body.rca_result || {})['çözüm_adımları'] || []).map((s, i) => (i + 1) + '. ' + s).join('\\n') || '-') + (((($json.body.rca_result || {})['referans_runbook_idleri'] || []).length) ? '\\n\\n*Referans Runbook:* `' + (($json.body.rca_result || {})['referans_runbook_idleri'] || []).join('`, `') + '`' : '') }) }}",
+                "options": {
+                  "timeout": 8000
+                }
+              },
+              "id": "node-slack-post",
+              "name": "Send Slack Alert",
+              "type": "n8n-nodes-base.httpRequest",
+              "typeVersion": 4.2,
+              "position": [880, 120]
             },
             {
               "parameters": {
                 "respondWith": "json",
-                "responseBody": "={{ JSON.stringify({ status: 'accepted', tenant_id: $json.body.tenant_id || $json.headers['x-tenant-id'] || null, incident_id: $json.body.incident_id || null }) }}",
+                "responseBody": "={{ JSON.stringify({ status: 'accepted', slack_enabled: ($env.SLACK_WEBHOOK_URL || '').startsWith('https://hooks.slack.com/services/'), tenant_id: $('Webhook').item.json.body.tenant_id || $('Webhook').item.json.headers['x-tenant-id'] || null, incident_id: $('Webhook').item.json.body.incident_id || null }) }}",
                 "options": { "responseCode": 200 }
               },
               "id": "node-ok",
               "name": "Respond 200 OK",
               "type": "n8n-nodes-base.respondToWebhook",
               "typeVersion": 1.1,
-              "position": [720, 200]
+              "position": [1100, 200]
             },
             {
               "parameters": {
@@ -757,7 +815,7 @@ resource "azurerm_container_app" "n8n" {
               "name": "Respond 401 Unauthorized",
               "type": "n8n-nodes-base.respondToWebhook",
               "typeVersion": 1.1,
-              "position": [720, 420]
+              "position": [660, 420]
             }
           ],
           "connections": {
@@ -766,9 +824,18 @@ resource "azurerm_container_app" "n8n" {
             },
             "Verify X-Webhook-Secret": {
               "main": [
-                [{ "node": "Respond 200 OK", "type": "main", "index": 0 }],
+                [{ "node": "Has Slack Webhook", "type": "main", "index": 0 }],
                 [{ "node": "Respond 401 Unauthorized", "type": "main", "index": 0 }]
               ]
+            },
+            "Has Slack Webhook": {
+              "main": [
+                [{ "node": "Send Slack Alert", "type": "main", "index": 0 }],
+                [{ "node": "Respond 200 OK", "type": "main", "index": 0 }]
+              ]
+            },
+            "Send Slack Alert": {
+              "main": [[{ "node": "Respond 200 OK", "type": "main", "index": 0 }]]
             }
           },
           "settings": { "executionOrder": "v1" }
@@ -840,6 +907,14 @@ resource "azurerm_container_app" "n8n" {
       env {
         name        = "OPSPILOT_WEBHOOK_SECRET"
         secret_name = "n8n-webhook-secret"
+      }
+      env {
+        name        = "SLACK_WEBHOOK_URL"
+        secret_name = "slack-webhook-url"
+      }
+      env {
+        name  = "SLACK_CONFIG_HASH"
+        value = sha256(var.slack_webhook_url)
       }
     }
 
