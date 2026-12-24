@@ -6,6 +6,16 @@ Built on **FastAPI**, **PostgreSQL 16 + pgvector**, **Redis 7 (TLS)**, **Azure E
 
 ---
 
+## Live Production Screenshots (Azure `Italy North`)
+
+### SRE Console (`/ui`) — Deduplicated Incident & Runbook-Grounded Gemini AI RCA
+![OpsPilot SRE Console AI RCA](assets/ui-ai-rca.png)
+
+### Automated Slack Alert (Event Hubs → Notification Adapter → Internal n8n → Slack)
+![OpsPilot Slack AI RCA Alert](assets/slack-alert.png)
+
+---
+
 ## Live Architecture (Azure `Italy North`)
 
 ```mermaid

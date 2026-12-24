@@ -24,5 +24,6 @@ alembic/versions/__pycache__
 tests/
 scripts/
 docs/
+assets/
 graphify-out/
 *.md
